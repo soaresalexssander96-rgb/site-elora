@@ -17,6 +17,15 @@ const agora = () => new Date().toISOString();
 const soDigitos = (v) => String(v || '').replace(/\D/g, '');
 const normalizar = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
 
+const novoCodigo = () => String(1000 + Math.floor(Math.random() * 9000));
+const TIPOS_FOTO = ['frente', 'verso', 'selfie'];
+const NOVENTA_DIAS = 90 * 86400000;
+// Fotos do documento ficam numa coleção separada, só acessível pelo servidor, e são apagadas 90 dias após a análise
+async function marcarFotosParaApagar(id) {
+  const apagarApos = new Date(Date.now() + NOVENTA_DIAS).toISOString();
+  for (const t of TIPOS_FOTO) await db.collection('crediario_fotos').doc(`${id}_${t}`).update({ apagarApos }).catch(() => {});
+}
+
 function erro(status, msg) { const e = new Error(msg); e.status = status; e.erro = msg; return e; }
 
 export default async function handler(req, res) {
@@ -126,7 +135,7 @@ const ACOES = {
       valores: { total: of.valorTotal, frete: arred(of.valorFrete - of.descontoFrete), descontos: arred(of.descontoCupom + of.descontoFrete), entrada: plano.entrada, restante: plano.restante, nParcelas: n, entradaPct: cfg.entradaPct },
       parcelas: plano.valores.map((v, i) => ({ n: i + 1, valor: v, vencimento: null, status: 'aberta' })),
       entrada: { order_nsu, link: url || null, pago: false },
-      identidade: { status: 'pendente' },
+      identidade: { status: 'pendente', codigo: novoCodigo(), tentativas: 0 },
       recorrente: { quitados: recorrente, teveAtraso },
       historico: [{ em: agora(), o: 'Solicitado pelo cliente' }]
     };
@@ -205,7 +214,46 @@ const ACOES = {
     throw erro(400, 'Opção inválida.');
   },
 
+  async 'enviar-foto'({ uid, body }) {
+    const { c } = await carregarDoCliente(body.id, uid);
+    const st = c.identidade && c.identidade.status;
+    if (c.status !== 'Em análise' || !['pendente', 'reenviar'].includes(st)) throw erro(409, 'As fotos não podem ser enviadas agora.');
+    if (!TIPOS_FOTO.includes(body.tipo)) throw erro(400, 'Tipo de foto inválido.');
+    const foto = String(body.foto || '');
+    if (!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(foto)) throw erro(400, 'Foto inválida. Tire a foto de novo.');
+    if (foto.length > 1000000) throw erro(413, 'Foto muito grande. Tire de novo, um pouco mais longe.');
+    await db.collection('crediario_fotos').doc(`${body.id}_${body.tipo}`).set({ crediarioId: body.id, uid, tipo: body.tipo, foto, enviadoEm: agora() });
+    return { ok: true };
+  },
+
+  async 'concluir-identidade'({ uid, body }) {
+    const { ref, c } = await carregarDoCliente(body.id, uid);
+    const st = c.identidade && c.identidade.status;
+    if (c.status !== 'Em análise' || !['pendente', 'reenviar'].includes(st)) throw erro(409, 'As fotos já foram enviadas.');
+    for (const t of TIPOS_FOTO) {
+      const f = await db.collection('crediario_fotos').doc(`${body.id}_${t}`).get();
+      if (!f.exists) throw erro(400, 'Envie as três fotos: frente, verso e selfie.');
+    }
+    const tentativas = (parseInt(c.identidade.tentativas) || 0) + 1;
+    await ref.update({
+      identidade: { ...c.identidade, status: 'enviada', enviadoEm: agora(), tentativas, motivo: null },
+      historico: [...(c.historico || []), { em: agora(), o: `Fotos de identidade enviadas (${tentativas}ª vez)` }]
+    });
+    await notificarTexto(`📸 *Fotos para conferir* — crediário ${c.codigo}\nCliente: ${c.cliente.nome}\nCódigo que deve aparecer na selfie: *${c.identidade.codigo}*\n\nConfira no painel → Crediário (prometemos resposta em até 10 minutos).`, `Fotos para conferir ${c.codigo}`);
+    return { ok: true };
+  },
+
   // ===== ADMIN =====
+  async 'admin-fotos'({ body }) {
+    const { c } = await carregar(body.id);
+    const fotos = {};
+    for (const t of TIPOS_FOTO) {
+      const f = await db.collection('crediario_fotos').doc(`${body.id}_${t}`).get();
+      fotos[t] = f.exists ? f.data().foto : null;
+    }
+    return { fotos, codigo: c.identidade && c.identidade.codigo, enviadoEm: c.identidade && c.identidade.enviadoEm };
+  },
+
   async 'admin-listar'() {
     const s = await db.collection('crediarios').get();
     const lista = s.docs.map(d => {
@@ -234,9 +282,18 @@ const ACOES = {
     const m = {}; const h = [];
     if (body.identidade) {
       const st = body.identidade.status;
-      if (!['pendente', 'aprovada', 'reprovada'].includes(st)) throw erro(400, 'Situação de identidade inválida.');
-      m.identidade = { status: st, obs: String(body.identidade.obs || '').slice(0, 500), em: agora(), metodo: 'chamada de vídeo (manual)' };
-      h.push(`Identidade: ${st}`);
+      if (!['aprovada', 'reprovada', 'reenviar'].includes(st)) throw erro(400, 'Situação de identidade inválida.');
+      const obs = String(body.identidade.obs || '').slice(0, 500);
+      if (st === 'reenviar') {
+        if (!obs) throw erro(400, 'Diga ao cliente o que corrigir nas fotos.');
+        for (const t of TIPOS_FOTO) await db.collection('crediario_fotos').doc(`${body.id}_${t}`).delete().catch(() => {});
+        m.identidade = { ...c.identidade, status: 'reenviar', motivo: obs, codigo: novoCodigo(), em: agora() };
+        h.push(`Identidade: pedidas novas fotos (${obs})`);
+      } else {
+        m.identidade = { ...c.identidade, status: st, obs, em: agora(), metodo: 'fotos conferidas pela loja' };
+        h.push(`Identidade: ${st}`);
+        await marcarFotosParaApagar(body.id);
+      }
     }
     if (body.credito) {
       const restricoes = body.credito.restricoes;
@@ -307,6 +364,7 @@ const ACOES = {
   async 'admin-reembolso'({ body }) {
     const { ref, c } = await carregar(body.id);
     if (!['Recusado', 'Em análise', 'Aprovado'].includes(c.status)) throw erro(409, 'Este crediário não está aguardando devolução.');
+    await marcarFotosParaApagar(body.id);
     await ref.update({ status: 'Cancelado', 'recusa.reembolsoFeito': true, 'recusa.reembolsoEm': agora(), historico: [...(c.historico || []), { em: agora(), o: 'Entrada devolvida ao cliente' }] });
     await db.collection('pedidos').doc(c.pedidoId).update({ status: 'Cancelado', canceladoEm: agora(), motivoCancelamento: 'Crediário: entrada devolvida' }).catch(() => {});
     return { ok: true };
@@ -315,6 +373,7 @@ const ACOES = {
   async 'admin-cancelar'({ body }) {
     const { ref, c } = await carregar(body.id);
     if (['Ativo', 'Quitado'].includes(c.status)) throw erro(409, 'Crediário ativo não pode ser cancelado por aqui.');
+    await marcarFotosParaApagar(body.id);
     await ref.update({ status: 'Cancelado', canceladoEm: agora(), motivoCancelamento: String(body.motivo || '').slice(0, 300), historico: [...(c.historico || []), { em: agora(), o: `Cancelado pela loja${body.motivo ? ': ' + body.motivo : ''}` }] });
     await db.collection('pedidos').doc(c.pedidoId).update({ status: 'Cancelado', canceladoEm: agora(), motivoCancelamento: 'Crediário cancelado pela loja' }).catch(() => {});
     return { ok: true, avisoEntrada: !!(c.entrada && c.entrada.pago) };

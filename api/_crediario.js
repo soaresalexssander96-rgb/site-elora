@@ -163,7 +163,7 @@ export function paraCliente(id, c) {
     id, codigo: c.codigo, status: c.status, criadoEm: c.criadoEm, pedidoNsu: c.pedidoNsu,
     itens: c.itens, valores: c.valores, parcelas: (c.parcelas || []).map(p => ({ ...p, atualizado: p.status === 'paga' ? null : valorAtualizado(p) })),
     linkEntrada: c.status === 'Aguardando entrada' ? (c.entrada && c.entrada.link) : null,
-    identidade: { status: (c.identidade && c.identidade.status) || 'pendente' },
+    identidade: { status: (c.identidade && c.identidade.status) || 'pendente', codigo: c.status === 'Em análise' && c.identidade ? c.identidade.codigo : null, motivo: (c.identidade && c.identidade.motivo) || null },
     contratoAceitoEm: c.contrato && c.contrato.aceitoEm,
     recusa: c.recusa ? { escolha: c.recusa.escolha || null, linkRestante: c.recusa.linkRestante || null, reembolsoFeito: !!c.recusa.reembolsoFeito } : null
   };
@@ -218,7 +218,7 @@ export async function registrarPagamentoCrediario(info, { order_nsu, transaction
   });
 
   if (resultado === 'entrada') {
-    await notificarTexto(`🧾 *Crediário ${c.codigo} para analisar*\nEntrada paga: ${brl(dadosPag.valorPago)}\nCliente: ${c.cliente.nome}\nWhatsApp: ${c.cliente.telefone}\n\n1) Chame para confirmar a identidade por vídeo\n2) Consulte o CPF\n3) Decida no painel → Crediário`, `Crediário ${c.codigo} para analisar`);
+    await notificarTexto(`🧾 *Crediário ${c.codigo} para analisar*\nEntrada paga: ${brl(dadosPag.valorPago)}\nCliente: ${c.cliente.nome}\nWhatsApp: ${c.cliente.telefone}\n\nAguardando o cliente enviar as fotos do documento e a selfie. Você recebe outro aviso quando chegarem.`, `Crediário ${c.codigo} para analisar`);
   } else if (resultado === 'parcela') {
     const aviso = extra.negativada ? `\n\n⚠️ Esta parcela estava NEGATIVADA. Dê baixa no Serasa em até 5 dias úteis e marque no painel.` : '';
     await notificarTexto(`✅ *Parcela paga* — crediário ${c.codigo}\n${extra.n}ª parcela: ${brl(dadosPag.valorPago)}\nCliente: ${c.cliente.nome}${extra.quitado ? '\n🎉 Crediário quitado!' : ''}${aviso}`, `Parcela paga ${c.codigo}`);
