@@ -220,7 +220,8 @@ export async function registrarPagamentoCrediario(info, { order_nsu, transaction
   });
 
   if (resultado === 'entrada') {
-    await notificarTexto(`🧾 *Crediário ${c.codigo} para analisar*\nEntrada paga: ${brl(dadosPag.valorPago)}\nCliente: ${c.cliente.nome}\nWhatsApp: ${c.cliente.telefone}\n\nAguardando o cliente enviar as fotos do documento e a selfie. Você recebe outro aviso quando chegarem.`, `Crediário ${c.codigo} para analisar`);
+    const comFotos = c.identidade && c.identidade.status === 'enviada';
+    await notificarTexto(`🧾 *Crediário ${c.codigo} para analisar*\nEntrada paga: ${brl(dadosPag.valorPago)}\nCliente: ${c.cliente.nome}\nWhatsApp: ${c.cliente.telefone}\n\n${comFotos ? '📸 Fotos do documento já enviadas: confira no painel → Crediário (prometemos resposta em até 10 minutos). Depois, consulte o CPF.' : 'Aguardando o cliente enviar as fotos do documento e a selfie.'}`, `Crediário ${c.codigo} para analisar`);
   } else if (resultado === 'parcela') {
     const aviso = extra.negativada ? `\n\n⚠️ Esta parcela estava NEGATIVADA. Dê baixa no Serasa em até 5 dias úteis e marque no painel.` : '';
     await notificarTexto(`✅ *Parcela paga* — crediário ${c.codigo}\n${extra.n}ª parcela: ${brl(dadosPag.valorPago)}\nCliente: ${c.cliente.nome}${extra.quitado ? '\n🎉 Crediário quitado!' : ''}${aviso}`, `Parcela paga ${c.codigo}`);

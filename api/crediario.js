@@ -15,13 +15,18 @@ import {
 } from './_crediario.js';
 
 const RENDAS = ['Até R$ 1.500', 'De R$ 1.500 a R$ 3.000', 'De R$ 3.000 a R$ 6.000', 'Acima de R$ 6.000'];
-const ABERTOS = ['Aguardando entrada', 'Em análise', 'Aprovado', 'Ativo'];
+const ABERTOS = ['Aguardando fotos', 'Aguardando entrada', 'Em análise', 'Aprovado', 'Ativo'];
 const agora = () => new Date().toISOString();
 const soDigitos = (v) => String(v || '').replace(/\D/g, '');
 const normalizar = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
 
 const novoCodigo = () => String(1000 + Math.floor(Math.random() * 9000));
 const TIPOS_FOTO = ['frente', 'verso', 'selfie'];
+// Fotos são enviadas antes da entrada; depois, só se a loja pedir novas fotos
+const podeEnviarFotos = (c) => {
+  const st = c.identidade && c.identidade.status;
+  return (c.status === 'Aguardando fotos' && ['pendente', 'reenviar'].includes(st)) || (c.status === 'Em análise' && ['pendente', 'reenviar'].includes(st));
+};
 const NOVENTA_DIAS = 90 * 86400000;
 // Fotos do documento ficam numa coleção separada, só acessível pelo servidor, e são apagadas 90 dias após a análise
 async function marcarFotosParaApagar(id) {
@@ -109,7 +114,7 @@ const ACOES = {
     let recorrente = 0, teveAtraso = false;
     for (const d of doCpf.docs) {
       const x = d.data();
-      if (x.pedidoId === ps.id && x.status === 'Aguardando entrada' && x.entrada && x.entrada.link) return { id: d.id, url: x.entrada.link };
+      if (x.pedidoId === ps.id && ['Aguardando fotos', 'Aguardando entrada'].includes(x.status)) return { id: d.id, proximo: x.status === 'Aguardando fotos' ? 'fotos' : 'entrada' };
       if (ABERTOS.includes(x.status)) throw erro(409, 'Você já tem um crediário em andamento. Acompanhe em Minha Conta.');
       if (x.recusa && x.recusa.em && Date.now() - new Date(x.recusa.em).getTime() < 90 * 86400000) {
         throw erro(409, 'O crediário não está disponível para este CPF no momento. Você pode pagar no cartão ou no PIX.');
@@ -124,27 +129,25 @@ const ACOES = {
     const cliente = { ...of.cliente, nome: p.nome || of.cliente.nome, email: p.email || of.cliente.email, telefone: p.telefone || of.cliente.telefone, cpf };
     const ref = db.collection('crediarios').doc();
     const codigo = 'CR' + Date.now().toString(36).toUpperCase().slice(-6);
+    // Ordem do crediário: 1) fotos do documento, 2) entrada, 3) conferência das fotos pela loja, 4) consulta de crédito.
+    // O link da entrada só é criado depois que o cliente envia as fotos.
     const order_nsu = nsuEntrada(ref.id);
-    const url = await criarLinkPagamento({
-      order_nsu, cliente,
-      itens: [{ descricao: `Elora: entrada do crediário ${codigo} (pedido ${pedido.order_nsu})`, valor: plano.entrada }]
-    });
 
     const doc = {
-      codigo, uid, cpf, pedidoId: ps.id, pedidoNsu: pedido.order_nsu, status: 'Aguardando entrada', criadoEm: agora(),
+      codigo, uid, cpf, pedidoId: ps.id, pedidoNsu: pedido.order_nsu, status: 'Aguardando fotos', criadoEm: agora(),
       cliente, itens: of.itens,
       cadastro: { nascimento: nasc, renda: body.renda },
       consentimentos: { consultaCredito: true, condicoes: true, em: agora() },
       valores: { total: of.valorTotal, frete: arred(of.valorFrete - of.descontoFrete), descontos: arred(of.descontoCupom + of.descontoFrete), entrada: plano.entrada, restante: plano.restante, nParcelas: n, entradaPct: cfg.entradaPct },
       parcelas: plano.valores.map((v, i) => ({ n: i + 1, valor: v, vencimento: null, status: 'aberta' })),
-      entrada: { order_nsu, link: url || null, pago: false },
+      entrada: { order_nsu, link: null, pago: false },
       identidade: { status: 'pendente', codigo: novoCodigo(), tentativas: 0 },
       recorrente: { quitados: recorrente, teveAtraso },
       historico: [{ em: agora(), o: 'Solicitado pelo cliente' }]
     };
     await ref.set(doc);
     await pedidoRef.update({ formaPagamento: 'crediario', crediarioId: ref.id });
-    return { id: ref.id, url };
+    return { id: ref.id, proximo: 'fotos' };
   },
 
   async meus({ uid }) {
@@ -238,8 +241,7 @@ const ACOES = {
 
   async 'enviar-foto'({ uid, body }) {
     const { c } = await carregarDoCliente(body.id, uid);
-    const st = c.identidade && c.identidade.status;
-    if (c.status !== 'Em análise' || !['pendente', 'reenviar'].includes(st)) throw erro(409, 'As fotos não podem ser enviadas agora.');
+    if (!podeEnviarFotos(c)) throw erro(409, 'As fotos não podem ser enviadas agora.');
     if (!TIPOS_FOTO.includes(body.tipo)) throw erro(400, 'Tipo de foto inválido.');
     const foto = String(body.foto || '');
     if (!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(foto)) throw erro(400, 'Foto inválida. Tire a foto de novo.');
@@ -250,17 +252,24 @@ const ACOES = {
 
   async 'concluir-identidade'({ uid, body }) {
     const { ref, c } = await carregarDoCliente(body.id, uid);
-    const st = c.identidade && c.identidade.status;
-    if (c.status !== 'Em análise' || !['pendente', 'reenviar'].includes(st)) throw erro(409, 'As fotos já foram enviadas.');
+    if (!podeEnviarFotos(c)) throw erro(409, 'As fotos já foram enviadas.');
     for (const t of TIPOS_FOTO) {
       const f = await db.collection('crediario_fotos').doc(`${body.id}_${t}`).get();
       if (!f.exists) throw erro(400, 'Envie as três fotos: frente, verso e selfie.');
     }
     const tentativas = (parseInt(c.identidade.tentativas) || 0) + 1;
-    await ref.update({
-      identidade: { ...c.identidade, status: 'enviada', enviadoEm: agora(), tentativas, motivo: null },
-      historico: [...(c.historico || []), { em: agora(), o: `Fotos de identidade enviadas (${tentativas}ª vez)` }]
-    });
+    const identidade = { ...c.identidade, status: 'enviada', enviadoEm: agora(), tentativas, motivo: null };
+    const historico = [...(c.historico || []), { em: agora(), o: `Fotos de identidade enviadas (${tentativas}ª vez)` }];
+    // Primeiro envio: libera o pagamento da entrada. A conferência das fotos acontece depois que a entrada for paga.
+    if (c.status === 'Aguardando fotos') {
+      const url = await criarLinkPagamento({
+        order_nsu: c.entrada.order_nsu, cliente: c.cliente,
+        itens: [{ descricao: `Elora: entrada do crediário ${c.codigo} (pedido ${c.pedidoNsu})`, valor: c.valores.entrada }]
+      });
+      await ref.update({ status: 'Aguardando entrada', 'entrada.link': url || null, identidade, historico });
+      return { ok: true, url };
+    }
+    await ref.update({ identidade, historico });
     await notificarTexto(`📸 *Fotos para conferir* — crediário ${c.codigo}\nCliente: ${c.cliente.nome}\n\nConfira no painel → Crediário (prometemos resposta em até 10 minutos).`, `Fotos para conferir ${c.codigo}`);
     return { ok: true };
   },
@@ -408,7 +417,7 @@ const ACOES = {
 
   async 'admin-cancelar'({ body }) {
     const { ref, c } = await carregar(body.id);
-    if (['Ativo', 'Quitado'].includes(c.status)) throw erro(409, 'Crediário ativo não pode ser cancelado por aqui.');
+    if (['Ativo', 'Quitado', 'Cancelado'].includes(c.status)) throw erro(409, 'Este crediário não pode ser cancelado por aqui.');
     await marcarFotosParaApagar(body.id);
     await ref.update({ status: 'Cancelado', canceladoEm: agora(), motivoCancelamento: String(body.motivo || '').slice(0, 300), historico: [...(c.historico || []), { em: agora(), o: `Cancelado pela loja${body.motivo ? ': ' + body.motivo : ''}` }] });
     await db.collection('pedidos').doc(c.pedidoId).update({ status: 'Cancelado', canceladoEm: agora(), motivoCancelamento: 'Crediário cancelado pela loja' }).catch(() => {});

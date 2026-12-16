@@ -66,6 +66,7 @@ const { useState, useEffect, useRef, useContext } = React;
             return d;
         };
         const STATUS_CRED_CORES = {
+            'Aguardando fotos': 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400',
             'Aguardando entrada': 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400',
             'Em análise': 'bg-violet-100 text-violet-700 dark:bg-violet-900/30 dark:text-violet-300',
             'Aprovado': 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300',
@@ -1272,8 +1273,8 @@ const { useState, useEffect, useRef, useContext } = React;
                             pedidoId, nParcelas: nParc, nascimento: cred.nascimento, renda: cred.renda,
                             autorizaConsulta: cred.autoriza, aceitaCondicoes: cred.aceita, teste: crediarioEmTeste()
                         });
-                        if (d.url) { window.location.href = d.url; return; }
-                        alert('Não foi possível abrir o pagamento da entrada. Tente novamente.');
+                        if (d.id) { window.location.href = '/?crediario=1&novo=1'; return; }
+                        alert('Não foi possível iniciar o crediário. Tente novamente.');
                     } catch (e) {
                         alert(e.message);
                         if (e.status === 409 && /frete/i.test(e.message)) { setFreteOpcoes([]); setFreteValor(0); setFreteId(''); setFreteTipo(''); }
@@ -1424,7 +1425,7 @@ const { useState, useEffect, useRef, useContext } = React;
                                                     </div>
                                                 </div>
                                                 <div className="text-xs text-slate-500 bg-slate-50 dark:bg-slate-800/50 rounded-md p-3 leading-relaxed space-y-1">
-                                                    <p><strong className="text-slate-700 dark:text-slate-200">Como funciona:</strong> 1) você paga a entrada; 2) envia pelo site 3 fotos: frente e verso do documento (RG ou CNH) e uma selfie segurando o documento; 3) conferimos as fotos em até 10 minutos e analisamos seu crédito; 4) aprovado, você aceita o contrato e o perfume é enviado.</p>
+                                                    <p><strong className="text-slate-700 dark:text-slate-200">Como funciona:</strong> 1) você envia pelo site 3 fotos: frente e verso do documento (RG ou CNH) e uma selfie segurando o documento; 2) paga a entrada; 3) conferimos as fotos em até 10 minutos e analisamos seu crédito; 4) aprovado, você aceita o contrato e o perfume é enviado.</p>
                                                     <p>Use seus próprios dados: o CPF e o endereço precisam ser seus. Se não for aprovado, você termina no cartão ou no PIX com a entrada abatida, ou recebe a entrada de volta.</p>
                                                 </div>
                                                 <label className="flex gap-3 text-xs leading-relaxed cursor-pointer"><input type="checkbox" checked={cred.autoriza} onChange={e => setCred({ ...cred, autoriza: e.target.checked })} className="mt-0.5 w-4 h-4 accent-elora-gold shrink-0" /><span>Autorizo a Elora Parfums a consultar meu CPF em birôs de crédito (como Serasa e SPC) e a confirmar minha identidade para analisar este pedido.</span></label>
@@ -1435,7 +1436,7 @@ const { useState, useEffect, useRef, useContext } = React;
                                 );
                             })()}
                             <button type="submit" disabled={loading} className="w-full bg-elora-gold text-white py-4 text-xs sm:text-sm font-bold uppercase tracking-widest hover:bg-slate-900 transition-colors rounded-md shadow-xl shadow-elora-gold/20 flex items-center justify-center gap-3">
-                                {loading ? <Icon name="loader-2" className="w-5 h-5 animate-spin" /> : (forma === 'crediario' && mostraCrediario ? 'Confirmar e Pagar a Entrada' : comAsaas ? (forma === 'pix' ? 'Confirmar e Pagar com PIX' : 'Confirmar e Pagar com Cartão') : 'Confirmar Endereço e Pagar via InfinitePay')}
+                                {loading ? <Icon name="loader-2" className="w-5 h-5 animate-spin" /> : (forma === 'crediario' && mostraCrediario ? 'Continuar: enviar fotos do documento' : comAsaas ? (forma === 'pix' ? 'Confirmar e Pagar com PIX' : 'Confirmar e Pagar com Cartão') : 'Confirmar Endereço e Pagar via InfinitePay')}
                             </button>
                         </form>
                     </div>
@@ -1648,7 +1649,8 @@ const { useState, useEffect, useRef, useContext } = React;
                 try {
                     for (const [tipo, rotulo] of itens) { setEnviando(`Enviando ${rotulo.toLowerCase()}...`); await chamarCrediario('enviar-foto', { id: c.id, tipo, foto: fotos[tipo] }); }
                     setEnviando('Finalizando...');
-                    await chamarCrediario('concluir-identidade', { id: c.id });
+                    const r = await chamarCrediario('concluir-identidade', { id: c.id });
+                    if (r && r.url) { setEnviando('Abrindo o pagamento da entrada...'); window.location.href = r.url; return; }
                     await onEnviado();
                 } catch (e) { alert(e.message); }
                 setEnviando('');
@@ -1658,7 +1660,7 @@ const { useState, useEffect, useRef, useContext } = React;
                     {c.identidade.status === 'reenviar' ? (
                         <div className="text-sm bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300 rounded-md p-3"><strong>Precisamos de novas fotos:</strong> {c.identidade.motivo}</div>
                     ) : (
-                        <p className="text-sm text-slate-600 dark:text-slate-300"><strong>Entrada recebida!</strong> Agora confirme que é você: envie 3 fotos. Conferimos em até 10 minutos (seg. a sáb., horário comercial).</p>
+                        <p className="text-sm text-slate-600 dark:text-slate-300">{c.status === 'Aguardando fotos' ? <><strong>Primeiro passo:</strong> confirme que é você enviando 3 fotos. Em seguida você paga a entrada e nós conferimos tudo em até 10 minutos (seg. a sáb., horário comercial).</> : <>Envie 3 fotos para confirmarmos que é você. Conferimos em até 10 minutos (seg. a sáb., horário comercial).</>}</p>
                     )}
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                         {itens.map(([tipo, rotulo, dica, cam]) => (
@@ -1673,7 +1675,7 @@ const { useState, useEffect, useRef, useContext } = React;
                         ))}
                     </div>
                     <p className="text-[11px] text-slate-400">As fotos ficam em área restrita, só a equipe da Elora vê, e são apagadas 90 dias após a análise.</p>
-                    <button onClick={enviar} disabled={!!enviando} className="bg-elora-gold text-white px-6 py-3 text-xs font-bold uppercase tracking-widest rounded-md hover:bg-slate-900 transition-colors disabled:opacity-60">{enviando || 'Enviar fotos para análise'}</button>
+                    <button onClick={enviar} disabled={!!enviando} className="bg-elora-gold text-white px-6 py-3 text-xs font-bold uppercase tracking-widest rounded-md hover:bg-slate-900 transition-colors disabled:opacity-60">{enviando || (c.status === 'Aguardando fotos' ? 'Enviar fotos e ir para a entrada' : 'Enviar fotos para análise')}</button>
                 </div>
             );
         }
@@ -1729,8 +1731,8 @@ const { useState, useEffect, useRef, useContext } = React;
             const card = `${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-100'} border p-6 sm:p-8 rounded-xl shadow-xl`;
             const btn = "bg-elora-gold text-white px-6 py-3 text-xs font-bold uppercase tracking-widest rounded-md hover:bg-slate-900 transition-colors disabled:opacity-60";
             const btn2 = "border border-slate-300 dark:border-slate-600 px-6 py-3 text-xs font-bold uppercase tracking-widest rounded-md hover:border-elora-gold transition-colors disabled:opacity-60";
-            const etapas = ['Entrada', 'Identidade', 'Crédito', 'Contrato', 'Parcelas'];
-            const etapaAtual = (c) => c.status === 'Aguardando entrada' ? 0 : c.status === 'Em análise' ? (c.identidade.status === 'aprovada' ? 2 : 1) : c.status === 'Aprovado' ? 3 : ['Ativo', 'Quitado'].includes(c.status) ? 4 : -1;
+            const etapas = ['Fotos', 'Entrada', 'Análise', 'Contrato', 'Parcelas'];
+            const etapaAtual = (c) => c.status === 'Aguardando fotos' ? 0 : c.status === 'Aguardando entrada' ? 1 : c.status === 'Em análise' ? 2 : c.status === 'Aprovado' ? 3 : ['Ativo', 'Quitado'].includes(c.status) ? 4 : -1;
 
             return (
                 <div id="meu-crediario" className={`${card} mb-8 scroll-mt-28`}>
@@ -1752,15 +1754,18 @@ const { useState, useEffect, useRef, useContext } = React;
                                             {etapas.map((e, i) => (
                                                 <div key={e} className="text-center">
                                                     <div className={`h-1.5 rounded-full mb-1.5 ${i < et || c.status === 'Quitado' ? 'bg-emerald-500' : i === et ? 'bg-elora-gold' : 'bg-slate-200 dark:bg-slate-700'}`}></div>
-                                                    <span className={`block text-[9px] sm:text-[10px] uppercase sm:tracking-wider leading-tight ${i === et ? 'text-elora-gold font-bold' : 'text-slate-400'}`}><span className="sm:hidden">{e === 'Identidade' ? 'Ident.' : e}</span><span className="hidden sm:inline">{e}</span></span>
+                                                    <span className={`block text-[9px] sm:text-[10px] uppercase sm:tracking-wider leading-tight ${i === et ? 'text-elora-gold font-bold' : 'text-slate-400'}`}><span className="sm:hidden">{e}</span><span className="hidden sm:inline">{e}</span></span>
                                                 </div>
                                             ))}
                                         </div>
                                     )}
 
+                                    {c.status === 'Aguardando fotos' && ['pendente', 'reenviar'].includes(c.identidade.status) && (
+                                        <EnvioIdentidade c={c} onEnviado={carregar} darkMode={darkMode} />
+                                    )}
                                     {c.status === 'Aguardando entrada' && (
                                         <div className="space-y-3">
-                                            <p className="text-sm text-slate-600 dark:text-slate-300">Pague a entrada de <strong>{brl(c.valores.entrada)}</strong> para iniciar a análise. Sem pagamento em 24h, o pedido é cancelado.</p>
+                                            <p className="text-sm text-slate-600 dark:text-slate-300"><strong>Fotos recebidas.</strong> Agora pague a entrada de <strong>{brl(c.valores.entrada)}</strong>: assim que o pagamento cair, conferimos suas fotos e analisamos o crédito. Sem pagamento em 24h, o pedido é cancelado.</p>
                                             <div className="flex flex-wrap gap-3">
                                                 {c.linkEntrada && <a href={c.linkEntrada} className={`${btn} inline-block`}>Pagar entrada</a>}
                                                 {c.entradaNsu && <button onClick={() => fazer('verif-' + c.id, async () => { const r = await chamarCrediario('confirmar-pagamento', { order_nsu: c.entradaNsu }); if (r.resultado === 'entrada' || r.resultado === 'já processado') await carregar(); else alert('Ainda não recebemos a confirmação do pagamento. Se você acabou de pagar, aguarde 1 ou 2 minutos e tente de novo.'); })} disabled={ocupado === 'verif-' + c.id} className={btn2}>{ocupado === 'verif-' + c.id ? 'Verificando...' : 'Já paguei'}</button>}
@@ -1773,14 +1778,14 @@ const { useState, useEffect, useRef, useContext } = React;
                                     {c.status === 'Em análise' && c.identidade.status === 'enviada' && (
                                         <div className="flex items-start gap-3 text-sm text-slate-600 dark:text-slate-300">
                                             <Icon name="loader-2" className="w-5 h-5 animate-spin text-elora-gold shrink-0 mt-0.5" />
-                                            <p><strong>Fotos recebidas!</strong> Estamos conferindo, em até 10 minutos (seg. a sáb., horário comercial). Esta página atualiza sozinha.</p>
+                                            <p><strong>Entrada e fotos recebidas!</strong> Estamos conferindo suas fotos, em até 10 minutos (seg. a sáb., horário comercial), e depois analisamos o crédito. Esta página atualiza sozinha.</p>
                                         </div>
                                     )}
                                     {c.status === 'Em análise' && c.identidade.status === 'reprovada' && (
                                         <p className="text-sm text-slate-600 dark:text-slate-300">Não conseguimos confirmar sua identidade pelas fotos. Fale com a gente no <a href={linkWhats(`Olá! Sobre o Crediário ${c.codigo}.`)} target="_blank" rel="noreferrer" className="text-elora-gold font-semibold">WhatsApp</a>.</p>
                                     )}
                                     {c.status === 'Em análise' && c.identidade.status === 'aprovada' && (
-                                        <p className="text-sm text-slate-600 dark:text-slate-300"><strong>Identidade confirmada.</strong> Estamos analisando o seu crédito, em até 1 dia útil. Você recebe a resposta aqui e no WhatsApp.</p>
+                                        <p className="text-sm text-slate-600 dark:text-slate-300"><strong>Fotos aprovadas.</strong> Estamos analisando o seu crédito, em até 1 dia útil. Você recebe a resposta aqui e no WhatsApp.</p>
                                     )}
                                     {c.status === 'Aprovado' && (
                                         <div className="space-y-4">
@@ -2422,6 +2427,7 @@ const { useState, useEffect, useRef, useContext } = React;
             const filtros = [
                 ['analisar', 'Para analisar', c => c.status === 'Em análise'],
                 ['entrada', 'Aguardando entrada', c => c.status === 'Aguardando entrada'],
+                ['fotos', 'Aguardando fotos', c => c.status === 'Aguardando fotos'],
                 ['contrato', 'Aguardando contrato', c => c.status === 'Aprovado'],
                 ['ativos', 'Ativos', c => c.status === 'Ativo'],
                 ['atraso', 'Em atraso', c => c.status === 'Ativo' && c.maiorAtraso > 0],
@@ -2649,7 +2655,7 @@ const { useState, useEffect, useRef, useContext } = React;
                                             </div>
                                         )}
 
-                                        {['Aguardando entrada', 'Em análise', 'Aprovado'].includes(c.status) && (
+                                        {['Aguardando fotos', 'Aguardando entrada', 'Em análise', 'Aprovado'].includes(c.status) && (
                                             <div className="mt-4">
                                                 <button disabled={ocupado} onClick={async () => { const motivo = prompt('Cancelar este crediário (ex.: suspeita de fraude). Motivo:', ''); if (motivo === null) return; const r = await agir('admin-cancelar', { motivo }); if (r && r.avisoEntrada) alert('Atenção: a entrada já foi paga. Devolva o valor ao cliente pelo app da Asaas.'); }} className="text-[11px] text-red-500 hover:underline">Cancelar crediário</button>
                                             </div>
@@ -3099,7 +3105,7 @@ const { useState, useEffect, useRef, useContext } = React;
                 }
                 // Volta da InfinitePay depois de pagar entrada, parcela ou restante do crediário
                 if ((nsu && nsu.startsWith('CRD-')) || modo === '1') {
-                    if (nsu && /^CRD-[A-Za-z0-9]+-(E|R)-/.test(nsu)) setCart([]);
+                    if ((nsu && /^CRD-[A-Za-z0-9]+-(E|R)-/.test(nsu)) || params.get('novo')) setCart([]);
                     // Guarda os dados do pagamento para Minha Conta conferir com a InfinitePay
                     const tnsu = params.get('transaction_nsu') || params.get('transaction_id');
                     const slug = params.get('slug') || params.get('invoice_slug');
