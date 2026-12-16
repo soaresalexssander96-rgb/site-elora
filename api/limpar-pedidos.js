@@ -25,13 +25,15 @@ export default async function handler(req, res) {
     // Crediário: cancela quem não pagou a entrada em 24h e avisa a loja das parcelas vencendo/atrasadas
     let crediariosCancelados = 0;
     const lembretes = [];
-    const crs = await db.collection('crediarios').where('status', 'in', ['Aguardando entrada', 'Ativo']).get();
+    const crs = await db.collection('crediarios').where('status', 'in', ['Aguardando fotos', 'Aguardando entrada', 'Ativo']).get();
     for (const d of crs.docs) {
       const c = d.data();
-      if (c.status === 'Aguardando entrada') {
+      if (c.status === 'Aguardando fotos' || c.status === 'Aguardando entrada') {
         const criado = new Date(c.criadoEm || 0).getTime();
         if (criado && criado < limite) {
-          await d.ref.update({ status: 'Cancelado', canceladoEm: new Date().toISOString(), motivoCancelamento: 'Entrada não paga em 24h' });
+          await d.ref.update({ status: 'Cancelado', canceladoEm: new Date().toISOString(), motivoCancelamento: c.status === 'Aguardando fotos' ? 'Fotos não enviadas em 24h' : 'Entrada não paga em 24h' });
+          // Quem desistiu antes de pagar não tem as fotos guardadas
+          for (const t of ['frente', 'verso', 'selfie']) await db.collection('crediario_fotos').doc(`${d.id}_${t}`).delete().catch(() => {});
           crediariosCancelados++;
         }
         continue;
