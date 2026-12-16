@@ -1,6 +1,8 @@
 // Cancela pedidos que ficaram mais de 24h em "Aguardando Pagamento".
 // Roda sozinho 1x por dia (agendado no vercel.json). Se o cliente pagar depois, o webhook marca como Pago normalmente.
 import { db } from './_firebaseAdmin.js';
+import { diasAtraso } from './_crediario.js';
+import { notificarTexto } from './_notificar.js';
 
 export default async function handler(req, res) {
   const segredo = process.env.CRON_SECRET;
@@ -20,7 +22,31 @@ export default async function handler(req, res) {
         cancelados++;
       }
     }
-    return res.status(200).json({ ok: true, cancelados });
+    // Crediário: cancela quem não pagou a entrada em 24h e avisa a loja das parcelas vencendo/atrasadas
+    let crediariosCancelados = 0;
+    const lembretes = [];
+    const crs = await db.collection('crediarios').where('status', 'in', ['Aguardando entrada', 'Ativo']).get();
+    for (const d of crs.docs) {
+      const c = d.data();
+      if (c.status === 'Aguardando entrada') {
+        const criado = new Date(c.criadoEm || 0).getTime();
+        if (criado && criado < limite) {
+          await d.ref.update({ status: 'Cancelado', canceladoEm: new Date().toISOString(), motivoCancelamento: 'Entrada não paga em 24h' });
+          crediariosCancelados++;
+        }
+        continue;
+      }
+      for (const p of c.parcelas || []) {
+        if (p.status === 'paga' || !p.vencimento) continue;
+        const dias = diasAtraso(p.vencimento);
+        const faltam = Math.round((new Date(`${p.vencimento}T00:00:00Z`) - Date.now() + 3 * 3600 * 1000) / 86400000);
+        if (dias > 0) lembretes.push(`🔴 ${c.codigo} · ${c.cliente.nome} · ${p.n}ª parcela ${dias} dia(s) em atraso`);
+        else if (faltam >= 0 && faltam <= 2) lembretes.push(`🟡 ${c.codigo} · ${c.cliente.nome} · ${p.n}ª parcela vence em ${p.vencimento.split('-').reverse().join('/')}`);
+      }
+    }
+    if (lembretes.length) await notificarTexto(`📅 *Crediário hoje*\n${lembretes.slice(0, 25).join('\n')}\n\nCobre pelo painel → Crediário (botão WhatsApp).`, 'Crediário: parcelas de hoje');
+
+    return res.status(200).json({ ok: true, cancelados, crediariosCancelados, lembretes: lembretes.length });
   } catch (e) {
     console.error(e);
     return res.status(500).json({ erro: 'falha ao limpar pedidos' });

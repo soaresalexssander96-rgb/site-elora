@@ -1,0 +1,322 @@
+// Crediário Elora: um endpoint só, com o campo "acao" (economiza funções na Vercel).
+// Cliente: solicitar, meus, contrato, aceitar-contrato, pagar-parcela, alternativa.
+// Admin: admin-listar, admin-atualizar, admin-decidir, admin-parcela, admin-reembolso, admin-cancelar.
+import { db, adminAuth, SITE_URL } from './_firebaseAdmin.js';
+import { recalcularPedido } from './_pedido.js';
+import { criarLinkPagamento } from './_infinite.js';
+import { notificarTexto, notificarVenda } from './_notificar.js';
+import {
+  arred, brl, ehAdmin, lerConfigCrediario, cpfValido, idade, calcularPlano, gerarVencimentos,
+  valorAtualizado, diasAtraso, textoContrato, hashTexto, nsuEntrada, nsuParcela, nsuRestante,
+  paraCliente, efetivarVenda
+} from './_crediario.js';
+
+const RENDAS = ['Até R$ 1.500', 'De R$ 1.500 a R$ 3.000', 'De R$ 3.000 a R$ 6.000', 'Acima de R$ 6.000'];
+const ABERTOS = ['Aguardando entrada', 'Em análise', 'Aprovado', 'Ativo'];
+const agora = () => new Date().toISOString();
+const soDigitos = (v) => String(v || '').replace(/\D/g, '');
+const normalizar = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+
+function erro(status, msg) { const e = new Error(msg); e.status = status; e.erro = msg; return e; }
+
+export default async function handler(req, res) {
+  res.setHeader('Access-Control-Allow-Origin', SITE_URL);
+  res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  if (req.method === 'OPTIONS') return res.status(200).end();
+  if (req.method !== 'POST') return res.status(405).json({ erro: 'Método não permitido' });
+
+  let uid;
+  try { uid = (await adminAuth.verifyIdToken((req.headers.authorization || '').replace(/^Bearer /, ''))).uid; }
+  catch (e) { return res.status(401).json({ erro: 'Faça login novamente.' }); }
+
+  const body = req.body || {};
+  const acao = String(body.acao || '');
+  try {
+    if (acao.startsWith('admin-') && !ehAdmin(uid)) throw erro(403, 'Acesso restrito.');
+    const fn = ACOES[acao];
+    if (!fn) throw erro(400, 'Ação desconhecida.');
+    const r = await fn({ uid, body, req });
+    return res.status(200).json(r || { ok: true });
+  } catch (e) {
+    if (!e.status) console.error('crediario', acao, e);
+    return res.status(e.status || 500).json({ erro: e.erro || 'Erro no crediário. Tente novamente.', cupomInvalido: e.cupomInvalido });
+  }
+}
+
+async function carregar(id) {
+  const ref = db.collection('crediarios').doc(String(id || ''));
+  const snap = await ref.get();
+  if (!id || !snap.exists) throw erro(404, 'Crediário não encontrado.');
+  return { ref, c: snap.data() };
+}
+async function carregarDoCliente(id, uid) {
+  const r = await carregar(id);
+  if (r.c.uid !== uid) throw erro(403, 'Este crediário não pertence à sua conta.');
+  return r;
+}
+
+// Recalcula os vencimentos a partir de hoje enquanto o contrato não foi aceito
+function contratoAtual(c, cfg) {
+  const venc = gerarVencimentos(c.parcelas.length);
+  const parcelas = c.parcelas.map((p, i) => ({ ...p, vencimento: venc[i] }));
+  const cc = { ...c, parcelas };
+  const texto = textoContrato(cc, cfg);
+  return { parcelas, texto, hash: hashTexto(texto) };
+}
+
+const ACOES = {
+  // ===== CLIENTE =====
+  async solicitar({ uid, body }) {
+    const cfg = await lerConfigCrediario();
+    if (!cfg.ativo && body.teste !== true && !ehAdmin(uid)) throw erro(403, 'O crediário ainda não está disponível.');
+
+    const pedidoRef = db.collection('pedidos').doc(String(body.pedidoId || ''));
+    const ps = await pedidoRef.get();
+    if (!body.pedidoId || !ps.exists) throw erro(404, 'Pedido não encontrado.');
+    const pedido = ps.data();
+    if (pedido.uid !== uid) throw erro(403, 'Este pedido não pertence à sua conta.');
+    if (pedido.status !== 'Aguardando Pagamento') throw erro(409, 'Este pedido já foi processado.');
+
+    const n = parseInt(body.nParcelas);
+    if (!(n >= 1 && n <= cfg.maxParcelas)) throw erro(400, `Escolha de 1 a ${cfg.maxParcelas} parcelas.`);
+    const nasc = String(body.nascimento || '');
+    const anos = /^\d{4}-\d{2}-\d{2}$/.test(nasc) ? idade(nasc) : null;
+    if (anos === null || anos > 110) throw erro(400, 'Informe uma data de nascimento válida.');
+    if (anos < 18) throw erro(400, 'O crediário é só para maiores de 18 anos.');
+    if (!RENDAS.includes(body.renda)) throw erro(400, 'Informe sua faixa de renda.');
+    if (body.autorizaConsulta !== true || body.aceitaCondicoes !== true) throw erro(400, 'É preciso autorizar a consulta e aceitar as condições do crediário.');
+
+    const perfil = await db.collection('usuarios').doc(uid).get();
+    const p = perfil.exists ? perfil.data() : {};
+    const cpf = soDigitos(p.cpf || (pedido.cliente && pedido.cliente.cpf));
+    if (!cpfValido(cpf)) throw erro(400, 'O CPF do seu cadastro é inválido. Corrija em Minha Conta e tente de novo.');
+
+    // Um crediário em aberto por CPF; recusa recente bloqueia por 90 dias
+    const doCpf = await db.collection('crediarios').where('cpf', '==', cpf).get();
+    let recorrente = 0, teveAtraso = false;
+    for (const d of doCpf.docs) {
+      const x = d.data();
+      if (x.pedidoId === ps.id && x.status === 'Aguardando entrada' && x.entrada && x.entrada.link) return { id: d.id, url: x.entrada.link };
+      if (ABERTOS.includes(x.status)) throw erro(409, 'Você já tem um crediário em andamento. Acompanhe em Minha Conta.');
+      if (x.recusa && x.recusa.em && Date.now() - new Date(x.recusa.em).getTime() < 90 * 86400000) {
+        throw erro(409, 'O crediário não está disponível para este CPF no momento. Você pode pagar no cartão ou no PIX.');
+      }
+      if (x.status === 'Quitado') { recorrente++; if ((x.parcelas || []).some(pp => pp.pagaComAtraso)) teveAtraso = true; }
+    }
+
+    const of = await recalcularPedido(pedidoRef, pedido, uid);
+    if (of.valorTotal < cfg.valorMinimo) throw erro(400, `O crediário vale para compras a partir de ${brl(cfg.valorMinimo)}.`);
+
+    const plano = calcularPlano(of.valorTotal, cfg.entradaPct, n);
+    const cliente = { ...of.cliente, nome: p.nome || of.cliente.nome, email: p.email || of.cliente.email, telefone: p.telefone || of.cliente.telefone, cpf };
+    const ref = db.collection('crediarios').doc();
+    const codigo = 'CR' + Date.now().toString(36).toUpperCase().slice(-6);
+    const order_nsu = nsuEntrada(ref.id);
+    const url = await criarLinkPagamento({
+      order_nsu, cliente,
+      itens: [{ descricao: `Elora: entrada do crediário ${codigo} (pedido ${pedido.order_nsu})`, valor: plano.entrada }]
+    });
+
+    const doc = {
+      codigo, uid, cpf, pedidoId: ps.id, pedidoNsu: pedido.order_nsu, status: 'Aguardando entrada', criadoEm: agora(),
+      cliente, itens: of.itens,
+      cadastro: { nascimento: nasc, renda: body.renda },
+      consentimentos: { consultaCredito: true, condicoes: true, em: agora() },
+      valores: { total: of.valorTotal, frete: arred(of.valorFrete - of.descontoFrete), descontos: arred(of.descontoCupom + of.descontoFrete), entrada: plano.entrada, restante: plano.restante, nParcelas: n, entradaPct: cfg.entradaPct },
+      parcelas: plano.valores.map((v, i) => ({ n: i + 1, valor: v, vencimento: null, status: 'aberta' })),
+      entrada: { order_nsu, link: url || null, pago: false },
+      identidade: { status: 'pendente' },
+      recorrente: { quitados: recorrente, teveAtraso },
+      historico: [{ em: agora(), o: 'Solicitado pelo cliente' }]
+    };
+    await ref.set(doc);
+    await pedidoRef.update({ formaPagamento: 'crediario', crediarioId: ref.id });
+    return { id: ref.id, url };
+  },
+
+  async meus({ uid }) {
+    const s = await db.collection('crediarios').where('uid', '==', uid).get();
+    const lista = s.docs.map(d => paraCliente(d.id, d.data())).sort((a, b) => String(b.criadoEm).localeCompare(String(a.criadoEm)));
+    return { crediarios: lista };
+  },
+
+  async contrato({ uid, body }) {
+    const { c } = await carregarDoCliente(body.id, uid);
+    if (c.status === 'Aprovado') {
+      const cfg = await lerConfigCrediario();
+      const { texto, hash, parcelas } = contratoAtual(c, cfg);
+      return { texto, hash, parcelas };
+    }
+    if (c.contrato && c.contrato.texto) return { texto: c.contrato.texto, hash: c.contrato.hash, aceitoEm: c.contrato.aceitoEm };
+    throw erro(409, 'O contrato fica disponível depois da aprovação.');
+  },
+
+  async 'aceitar-contrato'({ uid, body, req }) {
+    const { ref, c } = await carregarDoCliente(body.id, uid);
+    if (c.status !== 'Aprovado') throw erro(409, 'Este contrato não está aguardando aceite.');
+    if (normalizar(body.nome) !== normalizar(c.cliente.nome)) throw erro(400, 'Digite seu nome completo exatamente como está no contrato.');
+    const cfg = await lerConfigCrediario();
+    const { texto, hash, parcelas } = contratoAtual(c, cfg);
+    if (body.hash !== hash) throw erro(409, 'O contrato foi atualizado. Leia de novo antes de aceitar.');
+    const ip = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || (req.socket && req.socket.remoteAddress) || '';
+    await ref.update({
+      status: 'Ativo', parcelas,
+      contrato: { texto, hash, aceitoEm: agora(), ip, navegador: String(req.headers['user-agent'] || '').slice(0, 300), nomeDigitado: String(body.nome).slice(0, 200) },
+      historico: [...(c.historico || []), { em: agora(), o: 'Contrato aceito pelo cliente' }]
+    });
+    const pedidoPago = await efetivarVenda(c.pedidoId, { metodo: 'crediario', crediarioId: ref.id, valorPago: c.valores.total, entrada: c.valores.entrada, parcelas: c.valores.nParcelas });
+    if (pedidoPago) await notificarVenda(pedidoPago, { metodo: `Crediário (entrada ${brl(c.valores.entrada)} + ${c.valores.nParcelas}x)`, parcelas: c.valores.nParcelas, valorPago: c.valores.total }).catch(() => {});
+    return { ok: true };
+  },
+
+  async 'pagar-parcela'({ uid, body }) {
+    const { ref, c } = await carregarDoCliente(body.id, uid);
+    if (c.status !== 'Ativo') throw erro(409, 'Este crediário não tem parcelas em aberto.');
+    const n = parseInt(body.n);
+    const idx = (c.parcelas || []).findIndex(p => p.n === n);
+    if (idx < 0 || c.parcelas[idx].status === 'paga') throw erro(409, 'Esta parcela já está paga.');
+    const anterior = c.parcelas.find(p => p.n < n && p.status !== 'paga');
+    if (anterior) throw erro(409, `Pague antes a ${anterior.n}ª parcela.`);
+    const at = valorAtualizado(c.parcelas[idx]);
+    const order_nsu = nsuParcela(ref.id, n);
+    const desc = `Elora: ${n}ª parcela do crediário ${c.codigo}` + (at.atraso ? ` (com ${at.atraso} dia(s) de atraso)` : '');
+    const url = await criarLinkPagamento({ order_nsu, cliente: c.cliente, itens: [{ descricao: desc, valor: at.valor }] });
+    const parcelas = c.parcelas.map((p, i) => i === idx ? { ...p, cobranca: { order_nsu, link: url, valor: at.valor, multa: at.multa, juros: at.juros, em: agora() } } : p);
+    await ref.update({ parcelas });
+    return { url, valor: at.valor };
+  },
+
+  async alternativa({ uid, body }) {
+    const { ref, c } = await carregarDoCliente(body.id, uid);
+    if (c.status !== 'Recusado') throw erro(409, 'Opção indisponível para este crediário.');
+    if (body.opcao === 'restante') {
+      const order_nsu = nsuRestante(ref.id);
+      const valor = arred(c.valores.total - c.valores.entrada);
+      const url = await criarLinkPagamento({ order_nsu, cliente: c.cliente, itens: [{ descricao: `Elora: restante do pedido ${c.pedidoNsu} (entrada já abatida)`, valor }] });
+      await ref.update({ 'recusa.escolha': 'restante', 'recusa.linkRestante': url, 'recusa.nsuRestante': order_nsu, historico: [...(c.historico || []), { em: agora(), o: 'Cliente escolheu pagar o restante' }] });
+      return { url };
+    }
+    if (body.opcao === 'reembolso') {
+      await ref.update({ 'recusa.escolha': 'reembolso', 'recusa.reembolsoPedidoEm': agora(), historico: [...(c.historico || []), { em: agora(), o: 'Cliente pediu a devolução da entrada' }] });
+      await notificarTexto(`💸 *Devolver entrada do crediário ${c.codigo}*\nCliente: ${c.cliente.nome} (${c.cliente.telefone})\nValor: ${brl(c.valores.entrada)}\nFaça o estorno no app da InfinitePay e marque "Reembolso feito" no painel.`, `Devolver entrada ${c.codigo}`);
+      return { ok: true };
+    }
+    throw erro(400, 'Opção inválida.');
+  },
+
+  // ===== ADMIN =====
+  async 'admin-listar'() {
+    const s = await db.collection('crediarios').get();
+    const lista = s.docs.map(d => {
+      const c = d.data();
+      const anos = c.cadastro && c.cadastro.nascimento ? idade(c.cadastro.nascimento) : null;
+      const atrasadas = (c.parcelas || []).filter(p => p.status !== 'paga' && p.vencimento && diasAtraso(p.vencimento) > 0);
+      return {
+        id: d.id, ...c, contrato: c.contrato ? { aceitoEm: c.contrato.aceitoEm, ip: c.contrato.ip, hash: c.contrato.hash } : null,
+        parcelas: (c.parcelas || []).map(p => ({ ...p, atraso: p.status === 'paga' || !p.vencimento ? 0 : diasAtraso(p.vencimento), atualizado: p.status === 'paga' || !p.vencimento ? null : valorAtualizado(p) })),
+        maiorAtraso: atrasadas.reduce((m, p) => Math.max(m, diasAtraso(p.vencimento)), 0),
+        checagens: {
+          cpfValido: cpfValido(c.cpf),
+          maiorDeIdade: anos !== null && anos >= 18,
+          idade: anos,
+          entradaPaga: !!(c.entrada && c.entrada.pago),
+          valorEntradaOk: !!(c.entrada && c.entrada.pago && !c.entrada.valorAbaixo),
+          recorrente: c.recorrente && c.recorrente.quitados > 0 && !c.recorrente.teveAtraso
+        }
+      };
+    }).sort((a, b) => String(b.criadoEm).localeCompare(String(a.criadoEm)));
+    return { crediarios: lista.slice(0, 400) };
+  },
+
+  async 'admin-atualizar'({ body }) {
+    const { ref, c } = await carregar(body.id);
+    const m = {}; const h = [];
+    if (body.identidade) {
+      const st = body.identidade.status;
+      if (!['pendente', 'aprovada', 'reprovada'].includes(st)) throw erro(400, 'Situação de identidade inválida.');
+      m.identidade = { status: st, obs: String(body.identidade.obs || '').slice(0, 500), em: agora(), metodo: 'chamada de vídeo (manual)' };
+      h.push(`Identidade: ${st}`);
+    }
+    if (body.credito) {
+      const restricoes = body.credito.restricoes;
+      if (!['nao', 'sim'].includes(restricoes)) throw erro(400, 'Informe se há restrições.');
+      m.credito = { score: body.credito.score === '' || body.credito.score == null ? null : parseInt(body.credito.score), restricoes, fonte: String(body.credito.fonte || 'Serasa').slice(0, 60), obs: String(body.credito.obs || '').slice(0, 500), consultadoEm: agora() };
+      h.push(`Crédito: score ${m.credito.score ?? '—'}, restrições ${restricoes}`);
+    }
+    if (typeof body.obs === 'string') m.obsInterna = body.obs.slice(0, 2000);
+    if (h.length) m.historico = [...(c.historico || []), ...h.map(o => ({ em: agora(), o }))];
+    await ref.update(m);
+    return { ok: true };
+  },
+
+  async 'admin-decidir'({ body }) {
+    const { ref, c } = await carregar(body.id);
+    if (c.status !== 'Em análise') throw erro(409, 'Só dá para decidir crediários em análise.');
+    if (body.decisao === 'aprovar') {
+      if (!c.identidade || c.identidade.status !== 'aprovada') throw erro(400, 'Confirme a identidade antes de aprovar.');
+      const rec = c.recorrente && c.recorrente.quitados > 0 && !c.recorrente.teveAtraso;
+      if (!c.credito && !rec) throw erro(400, 'Registre o resultado da consulta de crédito antes de aprovar.');
+      let n = c.valores.nParcelas;
+      if (body.nParcelas) {
+        const cfg = await lerConfigCrediario();
+        n = parseInt(body.nParcelas);
+        if (!(n >= 1 && n <= cfg.maxParcelas)) throw erro(400, 'Número de parcelas inválido.');
+      }
+      // A entrada já foi paga; só o saldo é redividido
+      const restante = arred(c.valores.total - c.valores.entrada);
+      const base = Math.floor((restante / n) * 100) / 100;
+      const parcelas = Array.from({ length: n }, (_, i) => ({ n: i + 1, valor: i < n - 1 ? base : arred(restante - base * (n - 1)), vencimento: null, status: 'aberta' }));
+      const venc = gerarVencimentos(n);
+      parcelas.forEach((p, i) => { p.vencimento = venc[i]; });
+      await ref.update({ status: 'Aprovado', aprovadoEm: agora(), parcelas, 'valores.nParcelas': n, historico: [...(c.historico || []), { em: agora(), o: `Aprovado (${n}x)` }] });
+      return { ok: true };
+    }
+    if (body.decisao === 'recusar') {
+      await ref.update({ status: 'Recusado', recusa: { em: agora(), motivoInterno: String(body.motivo || '').slice(0, 500) }, historico: [...(c.historico || []), { em: agora(), o: 'Recusado' }] });
+      return { ok: true };
+    }
+    throw erro(400, 'Decisão inválida.');
+  },
+
+  async 'admin-parcela'({ body }) {
+    const { ref, c } = await carregar(body.id);
+    const n = parseInt(body.n);
+    const idx = (c.parcelas || []).findIndex(p => p.n === n);
+    if (idx < 0) throw erro(404, 'Parcela não encontrada.');
+    const p = { ...c.parcelas[idx] };
+    let o;
+    if (body.op === 'paga-manual') {
+      if (p.status === 'paga') throw erro(409, 'Parcela já está paga.');
+      const atraso = p.vencimento ? diasAtraso(p.vencimento) : 0;
+      Object.assign(p, { status: 'paga', pagaEm: agora(), valorPago: Number(body.valor) || p.valor, manual: true, pagaComAtraso: atraso > 0 });
+      o = `${n}ª parcela marcada como paga (manual)`;
+    } else if (body.op === 'negativada') {
+      Object.assign(p, { negativacao: { ...(p.negativacao || {}), enviadoEm: agora() } });
+      o = `${n}ª parcela enviada para negativação`;
+    } else if (body.op === 'baixa') {
+      Object.assign(p, { negativacao: { ...(p.negativacao || {}), baixaEm: agora() } });
+      o = `Baixa da negativação da ${n}ª parcela`;
+    } else throw erro(400, 'Operação inválida.');
+    const parcelas = c.parcelas.map((x, i) => i === idx ? p : x);
+    const quitado = parcelas.every(x => x.status === 'paga');
+    await ref.update({ parcelas, ...(quitado && c.status === 'Ativo' ? { status: 'Quitado', quitadoEm: agora() } : {}), historico: [...(c.historico || []), { em: agora(), o }] });
+    return { ok: true, quitado };
+  },
+
+  async 'admin-reembolso'({ body }) {
+    const { ref, c } = await carregar(body.id);
+    if (!['Recusado', 'Em análise', 'Aprovado'].includes(c.status)) throw erro(409, 'Este crediário não está aguardando devolução.');
+    await ref.update({ status: 'Cancelado', 'recusa.reembolsoFeito': true, 'recusa.reembolsoEm': agora(), historico: [...(c.historico || []), { em: agora(), o: 'Entrada devolvida ao cliente' }] });
+    await db.collection('pedidos').doc(c.pedidoId).update({ status: 'Cancelado', canceladoEm: agora(), motivoCancelamento: 'Crediário: entrada devolvida' }).catch(() => {});
+    return { ok: true };
+  },
+
+  async 'admin-cancelar'({ body }) {
+    const { ref, c } = await carregar(body.id);
+    if (['Ativo', 'Quitado'].includes(c.status)) throw erro(409, 'Crediário ativo não pode ser cancelado por aqui.');
+    await ref.update({ status: 'Cancelado', canceladoEm: agora(), motivoCancelamento: String(body.motivo || '').slice(0, 300), historico: [...(c.historico || []), { em: agora(), o: `Cancelado pela loja${body.motivo ? ': ' + body.motivo : ''}` }] });
+    await db.collection('pedidos').doc(c.pedidoId).update({ status: 'Cancelado', canceladoEm: agora(), motivoCancelamento: 'Crediário cancelado pela loja' }).catch(() => {});
+    return { ok: true, avisoEntrada: !!(c.entrada && c.entrada.pago) };
+  }
+};

@@ -3,6 +3,7 @@
 import { db, INFINITE_TAG } from './_firebaseAdmin.js';
 import { notificarVenda } from './_notificar.js';
 import { lerConfig } from './_cupons.js';
+import { lerNsu, registrarPagamentoCrediario } from './_crediario.js';
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ erro: 'Método não permitido' });
@@ -25,6 +26,14 @@ export default async function handler(req, res) {
     if (!conf.success || !conf.paid) {
       console.warn('Webhook não confirmado', order_nsu, conf);
       return res.status(200).json({ ignorado: 'pagamento não confirmado' });
+    }
+
+    // 1b. Pagamentos do crediário (entrada, parcela ou restante) têm código próprio
+    const crd = lerNsu(order_nsu);
+    if (crd) {
+      const { pixDesconto: pd } = await lerConfig();
+      const resultado = await registrarPagamentoCrediario(crd, { order_nsu, transaction_nsu, conf, body, pixDesconto: pd });
+      return res.status(200).json({ ok: true, resultado });
     }
 
     // 2. Acha o pedido

@@ -16,9 +16,10 @@ const { useState, useEffect, useRef, useContext } = React;
         // O mesmo UID precisa estar no arquivo firestore.rules — é ele que protege de verdade.
         const ADMIN_UIDS = ['VDHlilV28AZEcyhCHvw76IR4PmQ2'];
 
-        const STATUS_PEDIDO = ['Aguardando Pagamento', 'Pago', 'Em separação', 'Enviado', 'Entregue', 'Cancelado'];
+        const STATUS_PEDIDO = ['Aguardando Pagamento', 'Crediário em análise', 'Pago', 'Em separação', 'Enviado', 'Entregue', 'Cancelado'];
         const STATUS_CORES = {
             'Aguardando Pagamento': 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400',
+            'Crediário em análise': 'bg-violet-100 text-violet-700 dark:bg-violet-900/30 dark:text-violet-300',
             'Pago': 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400',
             'Em separação': 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400',
             'Enviado': 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-400',
@@ -27,7 +28,8 @@ const { useState, useEffect, useRef, useContext } = React;
         };
 
         // Configurações da loja (Painel → Configurações). Valores padrão até carregar do banco.
-        const CONFIG_PADRAO = { pixDesconto: 5, parcelas: 10, avisosTopo: [], bannerSegundos: 8 };
+        const CREDIARIO_PADRAO = { ativo: false, entradaPct: 30, maxParcelas: 3, valorMinimo: 300, vendedor: 'Elora Parfums' };
+        const CONFIG_PADRAO = { pixDesconto: 5, parcelas: 10, avisosTopo: [], bannerSegundos: 8, crediario: CREDIARIO_PADRAO };
         const ConfigLoja = React.createContext(CONFIG_PADRAO);
         const avisosPadrao = (cfg) => [
             '🔥 Esquenta Black Friday: Condições Especiais',
@@ -36,6 +38,44 @@ const { useState, useEffect, useRef, useContext } = React;
             cfg.pixDesconto > 0 ? `💚 ${cfg.pixDesconto}% de Desconto no PIX` : null
         ].filter(Boolean);
         const precoPix = (v, cfg) => (Number(v) || 0) * (1 - (Number(cfg.pixDesconto) || 0) / 100);
+
+        // ===== CREDIÁRIO ELORA (venda a prazo da própria loja) =====
+        // Fica escondido do público até ser ligado no Painel → Configurações.
+        // Para testar antes disso, abra o site com ?crediario=teste (fica gravado neste navegador).
+        const crediarioEmTeste = () => { try { return localStorage.getItem('elora_crediario_teste') === '1'; } catch (e) { return false; } };
+        const crediarioVisivel = (cfg) => !!((cfg.crediario && cfg.crediario.ativo) || crediarioEmTeste());
+        const RENDAS_CREDIARIO = ['Até R$ 1.500', 'De R$ 1.500 a R$ 3.000', 'De R$ 3.000 a R$ 6.000', 'Acima de R$ 6.000'];
+        // Mesma conta do servidor: entrada arredondada; centavos que sobram vão para a última parcela
+        const simularCrediario = (total, cr, n) => {
+            const arr = (v) => Math.round(v * 100) / 100;
+            const entrada = arr(total * cr.entradaPct / 100);
+            const restante = arr(total - entrada);
+            const base = Math.floor((restante / n) * 100) / 100;
+            return { entrada, restante, parcela: base, ultima: arr(restante - base * (n - 1)) };
+        };
+        const chamarCrediario = async (acao, dados = {}) => {
+            const { auth } = await getFb();
+            const token = auth.currentUser ? await auth.currentUser.getIdToken() : '';
+            const r = await fetch('/api/crediario', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+                body: JSON.stringify({ acao, ...dados })
+            });
+            const d = await r.json().catch(() => ({}));
+            if (!r.ok) { const e = new Error(d.erro || 'Erro no crediário. Tente novamente.'); e.dados = d; e.status = r.status; throw e; }
+            return d;
+        };
+        const STATUS_CRED_CORES = {
+            'Aguardando entrada': 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400',
+            'Em análise': 'bg-violet-100 text-violet-700 dark:bg-violet-900/30 dark:text-violet-300',
+            'Aprovado': 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300',
+            'Ativo': 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400',
+            'Quitado': 'bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200',
+            'Recusado': 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400',
+            'Convertido': 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400',
+            'Cancelado': 'bg-slate-200 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
+        };
+        const dataBR = (iso) => iso ? String(iso).slice(0, 10).split('-').reverse().join('/') : '—';
 
         const getFb = () => new Promise((resolve) => {
             if (window.fb) return resolve(window.fb);
@@ -122,6 +162,15 @@ const { useState, useEffect, useRef, useContext } = React;
                             {parc}x de <strong className="text-slate-700 dark:text-slate-200">{brl(v / parc)}</strong> sem juros
                         </span>
                     )}
+                    {grande && crediarioVisivel(cfg) && v >= cfg.crediario.valorMinimo && (() => {
+                        const cr = cfg.crediario, s = simularCrediario(v, cr, cr.maxParcelas);
+                        return (
+                            <span className="flex items-start gap-1.5 text-sm text-slate-500 dark:text-slate-400">
+                                <Icon name="calendar-check" className="w-5 h-5 text-slate-400" />
+                                <span>ou <strong className="text-slate-700 dark:text-slate-200">{brl(s.entrada)}</strong> de entrada + {cr.maxParcelas}x de <strong className="text-slate-700 dark:text-slate-200">{brl(s.parcela)}</strong> no Crediário Elora</span>
+                            </span>
+                        );
+                    })()}
                 </div>
             );
         }
@@ -268,6 +317,7 @@ const { useState, useEffect, useRef, useContext } = React;
         }
 
         function PaginaLegal({ pagina, irPagina, voltar, darkMode }) {
+            const mostraCred = crediarioVisivel(useContext(ConfigLoja));
             const cfg = useContext(ConfigLoja);
             const contato = (
                 <span>pelo WhatsApp <a href={linkWhats()} target="_blank" rel="noreferrer" className="text-elora-gold font-semibold hover:underline">{WHATS_EXIBICAO}</a> ou pelo Instagram <a href={`https://instagram.com/${INSTAGRAM}`} target="_blank" rel="noreferrer" className="text-elora-gold font-semibold hover:underline">@{INSTAGRAM}</a></span>
@@ -329,6 +379,9 @@ const { useState, useEffect, useRef, useContext } = React;
                                 <li><strong>ViaCEP</strong>: consulta do endereço pelo CEP.</li>
                             </ul>
                         </Secao>
+                        {mostraCred && <Secao titulo="Crediário Elora (compra a prazo)">
+                            <p>Se você escolher o Crediário Elora, também tratamos sua <strong>data de nascimento e faixa de renda</strong>, consultamos seu CPF em <strong>birôs de crédito</strong> (como Serasa e SPC) com a sua autorização e confirmamos sua identidade numa <strong>chamada de vídeo</strong>, para analisar o crédito e evitar fraudes em seu nome (LGPD, art. 7º, X, e art. 11, II, "g"). Guardamos apenas o resultado da análise (aprovado ou não, score e se havia restrições), nunca o relatório completo nem imagens do seu documento ou do seu rosto. Em caso de parcela vencida e não paga, o débito pode ser informado a cadastros de proteção ao crédito, sempre com aviso prévio.</p>
+                        </Secao>}
                         <Secao titulo="Cookies e armazenamento local">
                             <p>Usamos apenas o armazenamento <strong>essencial</strong> do navegador, para manter você conectado e lembrar sua sacola, seus favoritos e sua preferência de tema claro/escuro.</p>
                             <p>Hoje <strong>não usamos cookies de publicidade nem de rastreamento</strong>. Se isso mudar, vamos pedir sua permissão antes.</p>
@@ -363,6 +416,9 @@ const { useState, useEffect, useRef, useContext } = React;
                             <p>O frete e o prazo estimado são mostrados no checkout, a partir do seu CEP. O prazo começa a contar depois da confirmação do pagamento. Quando o pedido é enviado, o código de rastreio aparece em <em>Minha Conta</em>.</p>
                             <p>Confira o endereço antes de pagar. Se o pedido voltar por endereço incorreto ou ausência repetida, combinamos o reenvio com você.</p>
                         </Secao>
+                        {mostraCred && <Secao titulo="Crediário Elora">
+                            <p>Em compras a partir do valor mínimo informado no checkout, você pode pagar uma entrada e o restante em parcelas mensais sem juros, sujeito a confirmação de identidade e análise de crédito. A aprovação não é garantida; se não for aprovado, você escolhe terminar a compra no cartão ou PIX com a entrada abatida, ou receber a entrada de volta. As condições completas (vencimentos, multa de 2% e juros de 1% ao mês em caso de atraso, quitação antecipada sem custo) ficam no contrato aceito em "Minha Conta".</p>
+                        </Secao>}
                         <Secao titulo="Cupons e promoções">
                             <p>Cupons têm regras próprias (por exemplo, validade, valor mínimo ou válido só na primeira compra) e não são cumulativos: é possível usar um cupom por pedido. Promoções valem enquanto durar o estoque ou pelo período anunciado.</p>
                         </Secao>
@@ -1056,7 +1112,15 @@ const { useState, useEffect, useRef, useContext } = React;
             const [verificandoCupom, setVerificandoCupom] = useState(false);
 
             const totalProdutos = totalCarrinho(cart);
-            
+
+            // Crediário Elora
+            const cr = cfg.crediario || CREDIARIO_PADRAO;
+            const mostraCrediario = crediarioVisivel(cfg);
+            const [forma, setForma] = useState('agora');
+            const [nParc, setNParc] = useState(cr.maxParcelas);
+            const [cred, setCred] = useState({ nascimento: '', renda: '', autoriza: false, aceita: false });
+            useEffect(() => { setNParc(n => Math.min(Math.max(1, n), cr.maxParcelas)); }, [cr.maxParcelas]);
+
             const descontoCupom = cupomAtivo ? (Number(cupomAtivo.descontoProdutos) || 0) : 0;
             const descontoFrete = (cupomAtivo && cupomAtivo.freteGratis) ? freteValor : 0;
             const totalComFrete = Math.round((totalProdutos - descontoCupom + freteValor - descontoFrete) * 100) / 100;
@@ -1140,6 +1204,14 @@ const { useState, useEffect, useRef, useContext } = React;
                     return;
                 }
 
+                const viaCrediario = forma === 'crediario' && mostraCrediario;
+                if (viaCrediario) {
+                    if (totalComFrete < cr.valorMinimo) { alert(`O Crediário Elora vale para compras a partir de ${brl(cr.valorMinimo)}.`); return; }
+                    if (!cred.nascimento) { alert('Informe sua data de nascimento.'); return; }
+                    if (!cred.renda) { alert('Informe sua faixa de renda.'); return; }
+                    if (!cred.autoriza || !cred.aceita) { alert('Para usar o crediário, autorize a consulta e aceite as condições.'); return; }
+                }
+
                 setLoading(true);
                 const orderNsu = "ELORA-" + Date.now();
                 const clienteCompleto = { nome: user.nome, email: user.email, cpf: user.cpf, telefone: user.telefone, ...endereco };
@@ -1153,12 +1225,32 @@ const { useState, useEffect, useRef, useContext } = React;
                         valorProdutos: totalProdutos, valorFrete: freteValor, freteTipo: freteTipo, freteServicoId: freteId,
                         cupom: cupomAtivo ? cupomAtivo.codigo : null,
                         descontoCupom: descontoCupom, descontoFrete: descontoFrete, valorTotal: totalComFrete,
-                        dataCriacao: new Date().toISOString(), status: "Aguardando Pagamento"
+                        dataCriacao: new Date().toISOString(), status: "Aguardando Pagamento",
+                        ...(viaCrediario ? { formaPagamento: 'crediario' } : {})
                     });
                     pedidoId = ref.id;
                 } catch (err) {
                     console.error("Erro no Firebase", err);
                     alert("Não foi possível registrar seu pedido. Verifique sua conexão e tente novamente.");
+                    setLoading(false);
+                    return;
+                }
+
+                // Crediário: o servidor confere tudo, cria o crediário e devolve o link da entrada
+                if (viaCrediario) {
+                    try {
+                        const d = await chamarCrediario('solicitar', {
+                            pedidoId, nParcelas: nParc, nascimento: cred.nascimento, renda: cred.renda,
+                            autorizaConsulta: cred.autoriza, aceitaCondicoes: cred.aceita, teste: crediarioEmTeste()
+                        });
+                        if (d.url) { window.location.href = d.url; return; }
+                        alert('Não foi possível abrir o pagamento da entrada. Tente novamente.');
+                    } catch (e) {
+                        alert(e.message);
+                        if (e.status === 409 && /frete/i.test(e.message)) { setFreteOpcoes([]); setFreteValor(0); setFreteId(''); setFreteTipo(''); }
+                        if (e.dados && e.dados.cupomInvalido) { setCupomAtivo(null); setCupomInput(''); }
+                    }
+                    try { const { db, doc, updateDoc } = await getFb(); await updateDoc(doc(db, 'pedidos', pedidoId), { status: 'Cancelado', motivoCancelamento: 'Crediário não iniciado' }); } catch (e) {}
                     setLoading(false);
                     return;
                 }
@@ -1239,8 +1331,60 @@ const { useState, useEffect, useRef, useContext } = React;
                                     </div>
                                 </div>
                             </div>
+                            {mostraCrediario && (() => {
+                                const sim = simularCrediario(totalComFrete, cr, nParc);
+                                const abaixo = totalComFrete < cr.valorMinimo;
+                                const campoC = `w-full ${darkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-slate-50 border-slate-200'} border p-3 text-sm outline-none focus:border-elora-gold rounded-md`;
+                                return (
+                                    <div className={`${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-100'} border p-6 sm:p-8 shadow-xl rounded-xl`}>
+                                        <h3 className="text-xl font-serif mb-4 flex items-center gap-3"><Icon name="wallet" className="text-elora-gold w-5 h-5" /> Forma de Pagamento</h3>
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                            <label className={`flex items-start gap-3 p-4 border rounded-lg cursor-pointer transition-colors ${forma === 'agora' ? 'border-elora-gold bg-elora-gold/5' : 'border-slate-200 dark:border-slate-700'}`}>
+                                                <input type="radio" name="forma" checked={forma === 'agora'} onChange={() => setForma('agora')} className="mt-1 accent-elora-gold" />
+                                                <span><span className="block text-sm font-semibold">PIX ou cartão</span><span className="block text-xs text-slate-500 mt-0.5">Pagamento na hora pela InfinitePay</span></span>
+                                            </label>
+                                            <label className={`flex items-start gap-3 p-4 border rounded-lg transition-colors ${abaixo ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'} ${forma === 'crediario' ? 'border-elora-gold bg-elora-gold/5' : 'border-slate-200 dark:border-slate-700'}`}>
+                                                <input type="radio" name="forma" disabled={abaixo} checked={forma === 'crediario'} onChange={() => setForma('crediario')} className="mt-1 accent-elora-gold" />
+                                                <span><span className="block text-sm font-semibold">Crediário Elora</span><span className="block text-xs text-slate-500 mt-0.5">{abaixo ? `Para compras a partir de ${brl(cr.valorMinimo)}` : `Entrada + até ${cr.maxParcelas}x sem juros`}</span></span>
+                                            </label>
+                                        </div>
+                                        {forma === 'crediario' && !abaixo && (
+                                            <div className="mt-5 space-y-4 animate-fade-in">
+                                                {freteValor === 0 && <p className="text-xs text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/20 p-3 rounded-md">Calcule o frete acima: o crediário é feito sobre o total do pedido.</p>}
+                                                <div className="bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-lg p-4">
+                                                    <div className="flex justify-between items-baseline text-sm"><span className="text-slate-500">Entrada agora no PIX ou cartão ({cr.entradaPct}%)</span><strong className="text-lg">{brl(sim.entrada)}</strong></div>
+                                                    <p className="text-[10px] text-slate-400 uppercase tracking-widest font-semibold mt-4 mb-2">Restante em</p>
+                                                    <div className="flex flex-wrap gap-2">
+                                                        {Array.from({ length: cr.maxParcelas }, (_, i) => i + 1).map(k => (
+                                                            <button key={k} type="button" onClick={() => setNParc(k)} className={`min-w-[52px] h-11 px-3 rounded-md text-sm font-bold border transition-colors ${nParc === k ? 'bg-elora-gold border-elora-gold text-white' : 'border-slate-300 dark:border-slate-600 hover:border-elora-gold'}`}>{k}x</button>
+                                                        ))}
+                                                    </div>
+                                                    <div className="flex justify-between items-baseline mt-4 pt-4 border-t border-dashed border-slate-300 dark:border-slate-600">
+                                                        <span className="text-sm">{nParc}x sem juros de</span>
+                                                        <strong className="font-serif text-2xl text-elora-gold">{brl(sim.parcela)}</strong>
+                                                    </div>
+                                                    {sim.ultima !== sim.parcela && <p className="text-[11px] text-slate-400 text-right">última parcela {brl(sim.ultima)}</p>}
+                                                    <p className="text-[11px] text-slate-400 mt-1">Total a prazo {brl(totalComFrete)} · juros 0% · CET 0%</p>
+                                                </div>
+                                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                                    <div><label className="block text-[10px] text-slate-400 uppercase tracking-widest mb-1 font-semibold">Data de nascimento *</label><input type="date" value={cred.nascimento} onChange={e => setCred({ ...cred, nascimento: e.target.value })} className={campoC} /></div>
+                                                    <div><label className="block text-[10px] text-slate-400 uppercase tracking-widest mb-1 font-semibold">Renda mensal *</label>
+                                                        <select value={cred.renda} onChange={e => setCred({ ...cred, renda: e.target.value })} className={campoC}><option value="">Selecione</option>{RENDAS_CREDIARIO.map(r => <option key={r} value={r}>{r}</option>)}</select>
+                                                    </div>
+                                                </div>
+                                                <div className="text-xs text-slate-500 bg-slate-50 dark:bg-slate-800/50 rounded-md p-3 leading-relaxed space-y-1">
+                                                    <p><strong className="text-slate-700 dark:text-slate-200">Como funciona:</strong> 1) você paga a entrada; 2) confirmamos sua identidade numa chamada de vídeo rápida pelo WhatsApp ({user.telefone || 'seu número do cadastro'}); 3) analisamos seu crédito em até 1 dia útil; 4) aprovado, você aceita o contrato e o perfume é enviado.</p>
+                                                    <p>Use seus próprios dados: o CPF e o endereço precisam ser seus. Se não for aprovado, você termina no cartão ou no PIX com a entrada abatida, ou recebe a entrada de volta.</p>
+                                                </div>
+                                                <label className="flex gap-3 text-xs leading-relaxed cursor-pointer"><input type="checkbox" checked={cred.autoriza} onChange={e => setCred({ ...cred, autoriza: e.target.checked })} className="mt-0.5 w-4 h-4 accent-elora-gold shrink-0" /><span>Autorizo a Elora Parfums a consultar meu CPF em birôs de crédito (como Serasa e SPC) e a confirmar minha identidade para analisar este pedido.</span></label>
+                                                <label className="flex gap-3 text-xs leading-relaxed cursor-pointer"><input type="checkbox" checked={cred.aceita} onChange={e => setCred({ ...cred, aceita: e.target.checked })} className="mt-0.5 w-4 h-4 accent-elora-gold shrink-0" /><span>Li e aceito as condições do Crediário Elora (multa de 2% e juros de 1% ao mês só em caso de atraso; débito vencido pode ser incluído em cadastros de proteção ao crédito após aviso) e a <a href="#privacidade" target="_blank" rel="noreferrer" className="text-elora-gold font-semibold hover:underline">Política de Privacidade</a>.</span></label>
+                                            </div>
+                                        )}
+                                    </div>
+                                );
+                            })()}
                             <button type="submit" disabled={loading} className="w-full bg-elora-gold text-white py-4 text-xs sm:text-sm font-bold uppercase tracking-widest hover:bg-slate-900 transition-colors rounded-md shadow-xl shadow-elora-gold/20 flex items-center justify-center gap-3">
-                                {loading ? <Icon name="loader-2" className="w-5 h-5 animate-spin" /> : 'Confirmar Endereço e Pagar via InfinitePay'}
+                                {loading ? <Icon name="loader-2" className="w-5 h-5 animate-spin" /> : (forma === 'crediario' && mostraCrediario ? 'Confirmar e Pagar a Entrada' : 'Confirmar Endereço e Pagar via InfinitePay')}
                             </button>
                         </form>
                     </div>
@@ -1320,7 +1464,7 @@ const { useState, useEffect, useRef, useContext } = React;
             );
         }
 
-        function CustomerAccount({ user, setUser, logout, voltar, irFavoritos, darkMode }) {
+        function CustomerAccount({ user, setUser, logout, voltar, irFavoritos, darkMode, destacarCrediario }) {
             const [pedidos, setPedidos] = useState(null);
             const [editando, setEditando] = useState(false);
             const [dados, setDados] = useState({ nome: user.nome, telefone: user.telefone, cpf: user.cpf });
@@ -1367,6 +1511,8 @@ const { useState, useEffect, useRef, useContext } = React;
                             <button onClick={logout} className="flex items-center gap-2 text-red-500 hover:text-red-700 text-xs font-semibold uppercase tracking-widest"><Icon name="log-out" className="w-4 h-4" /> Sair</button>
                         </div>
                     </div>
+
+                    <MeuCrediario darkMode={darkMode} destacar={destacarCrediario} />
 
                     <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
                         <div className={`${card} h-fit`}>
@@ -1427,6 +1573,146 @@ const { useState, useEffect, useRef, useContext } = React;
                                 </div>
                             )}
                         </div>
+                    </div>
+                </div>
+            );
+        }
+
+        // ===== MINHA CONTA → MEU CREDIÁRIO =====
+        function MeuCrediario({ darkMode, destacar }) {
+            const [lista, setLista] = useState(null);
+            const [ocupado, setOcupado] = useState('');
+            const [contratos, setContratos] = useState({});
+            const [aceite, setAceite] = useState({});
+            const carregar = async () => {
+                try { const d = await chamarCrediario('meus'); setLista(d.crediarios || []); }
+                catch (e) { console.error(e); setLista([]); }
+            };
+            useEffect(() => { carregar(); }, []);
+            useEffect(() => {
+                if (destacar && lista && lista.length) { const el = document.getElementById('meu-crediario'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+            }, [destacar, lista]);
+            if (!lista || !lista.length) return null;
+
+            const fazer = async (chave, fn) => {
+                setOcupado(chave);
+                try { await fn(); } catch (e) { alert(e.message); }
+                setOcupado('');
+            };
+            const abrirLink = (acao, dados, chave) => fazer(chave, async () => { const d = await chamarCrediario(acao, dados); if (d.url) window.location.href = d.url; });
+            const lerContrato = (id) => fazer('contrato-' + id, async () => { const d = await chamarCrediario('contrato', { id }); setContratos(c => ({ ...c, [id]: d })); });
+            const aceitar = (c) => fazer('aceitar-' + c.id, async () => {
+                const a = aceite[c.id] || {};
+                if (!a.li) throw new Error('Marque que leu e concorda com o contrato.');
+                await chamarCrediario('aceitar-contrato', { id: c.id, nome: a.nome || '', hash: contratos[c.id] && contratos[c.id].hash });
+                alert('Contrato aceito! Seu pedido já foi para separação.');
+                await carregar();
+            });
+            const pedirReembolso = (c) => {
+                if (!confirm(`Cancelar o pedido e receber de volta a entrada de ${brl(c.valores.entrada)}?`)) return;
+                fazer('reemb-' + c.id, async () => { await chamarCrediario('alternativa', { id: c.id, opcao: 'reembolso' }); alert('Pedido de devolução registrado. O valor volta pela mesma forma de pagamento em até 7 dias úteis.'); await carregar(); });
+            };
+            const card = `${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-100'} border p-6 sm:p-8 rounded-xl shadow-xl`;
+            const btn = "bg-elora-gold text-white px-6 py-3 text-xs font-bold uppercase tracking-widest rounded-md hover:bg-slate-900 transition-colors disabled:opacity-60";
+            const btn2 = "border border-slate-300 dark:border-slate-600 px-6 py-3 text-xs font-bold uppercase tracking-widest rounded-md hover:border-elora-gold transition-colors disabled:opacity-60";
+            const etapas = ['Entrada', 'Identidade', 'Crédito', 'Contrato', 'Parcelas'];
+            const etapaAtual = (c) => c.status === 'Aguardando entrada' ? 0 : c.status === 'Em análise' ? (c.identidade.status === 'aprovada' ? 2 : 1) : c.status === 'Aprovado' ? 3 : ['Ativo', 'Quitado'].includes(c.status) ? 4 : -1;
+
+            return (
+                <div id="meu-crediario" className={`${card} mb-8 scroll-mt-28`}>
+                    <h3 className="text-lg font-serif mb-6 flex items-center gap-2"><Icon name="calendar-check" className="w-5 h-5 text-elora-gold" /> Meu Crediário</h3>
+                    <div className="space-y-6">
+                        {lista.map(c => {
+                            const et = etapaAtual(c);
+                            const proxima = (c.parcelas || []).find(p => p.status !== 'paga');
+                            const ct = contratos[c.id];
+                            const a = aceite[c.id] || {};
+                            return (
+                                <div key={c.id} className="border border-slate-200 dark:border-slate-800 rounded-lg p-4 sm:p-5">
+                                    <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                                        <div><p className="text-xs font-bold tracking-wider">Crediário {c.codigo}</p><p className="text-[10px] text-slate-400">Pedido {c.pedidoNsu} · {brl(c.valores.total)} · entrada {brl(c.valores.entrada)} + {c.valores.nParcelas}x</p></div>
+                                        <span className={`text-[10px] font-bold uppercase tracking-widest px-2.5 py-1 rounded-full ${STATUS_CRED_CORES[c.status] || ''}`}>{c.status}</span>
+                                    </div>
+                                    {et >= 0 && (
+                                        <div className="grid grid-cols-5 gap-1 mb-5">
+                                            {etapas.map((e, i) => (
+                                                <div key={e} className="text-center">
+                                                    <div className={`h-1.5 rounded-full mb-1.5 ${i < et || c.status === 'Quitado' ? 'bg-emerald-500' : i === et ? 'bg-elora-gold' : 'bg-slate-200 dark:bg-slate-700'}`}></div>
+                                                    <span className={`block text-[9px] sm:text-[10px] uppercase sm:tracking-wider leading-tight ${i === et ? 'text-elora-gold font-bold' : 'text-slate-400'}`}><span className="sm:hidden">{e === 'Identidade' ? 'Ident.' : e}</span><span className="hidden sm:inline">{e}</span></span>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    )}
+
+                                    {c.status === 'Aguardando entrada' && (
+                                        <div className="space-y-3">
+                                            <p className="text-sm text-slate-600 dark:text-slate-300">Pague a entrada de <strong>{brl(c.valores.entrada)}</strong> para iniciar a análise. Sem pagamento em 24h, o pedido é cancelado.</p>
+                                            {c.linkEntrada && <a href={c.linkEntrada} className={`${btn} inline-block`}>Pagar entrada</a>}
+                                        </div>
+                                    )}
+                                    {c.status === 'Em análise' && c.identidade.status !== 'aprovada' && (
+                                        <div className="space-y-3 text-sm text-slate-600 dark:text-slate-300">
+                                            <p><strong>Entrada recebida!</strong> Agora vamos confirmar que é você: chamamos no seu WhatsApp para uma <strong>chamada de vídeo rápida (cerca de 2 minutos)</strong>. Tenha em mãos seu documento com foto (RG ou CNH).</p>
+                                            <a href={linkWhats(`Olá! Paguei a entrada do Crediário ${c.codigo} e estou pronto(a) para a chamada de confirmação de identidade.`)} target="_blank" rel="noreferrer" className={`${btn} inline-flex items-center gap-2`}><IconeWhats className="w-4 h-4" /> Estou pronto(a) para a chamada</a>
+                                        </div>
+                                    )}
+                                    {c.status === 'Em análise' && c.identidade.status === 'aprovada' && (
+                                        <p className="text-sm text-slate-600 dark:text-slate-300"><strong>Identidade confirmada.</strong> Estamos analisando o seu crédito, em até 1 dia útil. Você recebe a resposta aqui e no WhatsApp.</p>
+                                    )}
+                                    {c.status === 'Aprovado' && (
+                                        <div className="space-y-4">
+                                            <p className="text-sm text-slate-600 dark:text-slate-300"><strong className="text-emerald-600">Crediário aprovado!</strong> Leia e aceite o contrato para o seu perfume ir para separação.</p>
+                                            {!ct ? (
+                                                <button onClick={() => lerContrato(c.id)} disabled={ocupado === 'contrato-' + c.id} className={btn}>{ocupado === 'contrato-' + c.id ? 'Carregando...' : 'Ler o contrato'}</button>
+                                            ) : (
+                                                <div className="space-y-3">
+                                                    <pre className="whitespace-pre-wrap font-sans text-xs leading-relaxed bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-md p-4 max-h-80 overflow-y-auto">{ct.texto}</pre>
+                                                    <div><label className="block text-[10px] text-slate-400 uppercase tracking-widest mb-1 font-semibold">Digite seu nome completo para assinar</label><input value={a.nome || ''} onChange={e => setAceite({ ...aceite, [c.id]: { ...a, nome: e.target.value } })} className={`w-full ${darkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-slate-50 border-slate-200'} border p-3 text-sm outline-none focus:border-elora-gold rounded-md`} /></div>
+                                                    <label className="flex gap-3 text-xs cursor-pointer"><input type="checkbox" checked={!!a.li} onChange={e => setAceite({ ...aceite, [c.id]: { ...a, li: e.target.checked } })} className="mt-0.5 w-4 h-4 accent-elora-gold shrink-0" /><span>Li o contrato acima e concordo com todas as condições.</span></label>
+                                                    <button onClick={() => aceitar(c)} disabled={ocupado === 'aceitar-' + c.id} className={btn}>{ocupado === 'aceitar-' + c.id ? 'Registrando...' : 'Aceitar e assinar'}</button>
+                                                </div>
+                                            )}
+                                        </div>
+                                    )}
+                                    {['Ativo', 'Quitado'].includes(c.status) && (
+                                        <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                                            {c.parcelas.map(p => {
+                                                const at = p.atualizado;
+                                                const atrasada = at && at.atraso > 0;
+                                                return (
+                                                    <div key={p.n} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm">
+                                                        <div><p className="font-semibold">{p.n}ª parcela</p><p className={`text-xs ${atrasada ? 'text-red-500 font-semibold' : 'text-slate-400'}`}>{p.status === 'paga' ? `Paga em ${dataBR(p.pagaEm)}` : atrasada ? `Venceu em ${dataBR(p.vencimento)} · ${at.atraso} dia(s) de atraso` : `Vence em ${dataBR(p.vencimento)}`}</p></div>
+                                                        <div className="flex items-center gap-3">
+                                                            <span className="font-semibold">{brl(p.status === 'paga' ? (p.valorPago || p.valor) : (at ? at.valor : p.valor))}</span>
+                                                            {p.status === 'paga' ? <Icon name="check-circle-2" className="w-5 h-5 text-emerald-500" /> : (proxima && proxima.n === p.n && c.status === 'Ativo') ? (
+                                                                <button onClick={() => abrirLink('pagar-parcela', { id: c.id, n: p.n }, 'parc-' + c.id)} disabled={ocupado === 'parc-' + c.id} className="bg-elora-gold text-white px-4 py-2 text-[11px] font-bold uppercase tracking-widest rounded-md hover:bg-slate-900 disabled:opacity-60">{ocupado === 'parc-' + c.id ? '...' : 'Pagar'}</button>
+                                                            ) : <span className="text-[10px] text-slate-400 uppercase tracking-wider">em aberto</span>}
+                                                        </div>
+                                                    </div>
+                                                );
+                                            })}
+                                            {c.status === 'Quitado' && <p className="pt-3 text-sm text-emerald-600 font-semibold">Crediário quitado. Obrigado! Na próxima compra a aprovação é mais rápida.</p>}
+                                            {c.status === 'Ativo' && <p className="pt-3 text-[11px] text-slate-400">Pague por PIX ou cartão. Atraso: multa de 2% + juros de 1% ao mês. Você pode antecipar parcelas quando quiser.</p>}
+                                        </div>
+                                    )}
+                                    {c.status === 'Recusado' && (
+                                        <div className="space-y-3">
+                                            <p className="text-sm text-slate-600 dark:text-slate-300">Não conseguimos aprovar o crediário desta vez. Sua entrada de <strong>{brl(c.valores.entrada)}</strong> está guardada. Como prefere seguir?</p>
+                                            {c.recusa && c.recusa.escolha === 'reembolso' ? (
+                                                <p className="text-sm text-amber-700 dark:text-amber-400">Devolução da entrada solicitada. O valor volta pela mesma forma de pagamento em até 7 dias úteis.</p>
+                                            ) : (
+                                                <div className="flex flex-col sm:flex-row gap-3">
+                                                    <button onClick={() => (c.recusa && c.recusa.linkRestante) ? (window.location.href = c.recusa.linkRestante) : abrirLink('alternativa', { id: c.id, opcao: 'restante' }, 'rest-' + c.id)} disabled={ocupado === 'rest-' + c.id} className={btn}>Pagar o restante ({brl(c.valores.total - c.valores.entrada)}) no cartão ou PIX</button>
+                                                    <button onClick={() => pedirReembolso(c)} disabled={ocupado === 'reemb-' + c.id} className={btn2}>Cancelar e receber a entrada</button>
+                                                </div>
+                                            )}
+                                        </div>
+                                    )}
+                                    {c.status === 'Convertido' && <p className="text-sm text-emerald-600">Pedido pago (entrada + restante). Já está em separação.</p>}
+                                    {c.status === 'Cancelado' && <p className="text-sm text-slate-500">Crediário cancelado.{c.recusa && c.recusa.reembolsoFeito ? ' A entrada foi devolvida.' : ''}</p>}
+                                </div>
+                            );
+                        })}
                     </div>
                 </div>
             );
@@ -1668,7 +1954,10 @@ const { useState, useEffect, useRef, useContext } = React;
         // ===== PAINEL: CONFIGURAÇÕES DA LOJA =====
         function AdminConfig({ darkMode, recarregarConfig }) {
             const cfgAtual = useContext(ConfigLoja);
-            const [form, setForm] = useState({ pixDesconto: String(cfgAtual.pixDesconto), parcelas: String(cfgAtual.parcelas), avisos: (cfgAtual.avisosTopo || []).join('\n'), bannerSegundos: String(cfgAtual.bannerSegundos || 8) });
+            const crAtual = cfgAtual.crediario || CREDIARIO_PADRAO;
+            const crediarioAtivoAntes = !!crAtual.ativo;
+            const [form, setForm] = useState({ pixDesconto: String(cfgAtual.pixDesconto), parcelas: String(cfgAtual.parcelas), avisos: (cfgAtual.avisosTopo || []).join('\n'), bannerSegundos: String(cfgAtual.bannerSegundos || 8),
+                crAtivo: !!crAtual.ativo, crEntrada: String(crAtual.entradaPct), crParcelas: String(crAtual.maxParcelas), crMinimo: String(crAtual.valorMinimo), crVendedor: crAtual.vendedor || '' });
             const [salvando, setSalvando] = useState(false);
             const [salvo, setSalvo] = useState(false);
 
@@ -1680,10 +1969,18 @@ const { useState, useEffect, useRef, useContext } = React;
                 if (isNaN(parc) || parc < 1 || parc > 12) return alert('Parcelas sem juros devem ser entre 1 e 12.');
                 const seg = Number(String(form.bannerSegundos).replace(',', '.'));
                 if (isNaN(seg) || seg < 3 || seg > 30) return alert('O tempo de cada banner deve ser entre 3 e 30 segundos.');
+                const crEnt = Number(String(form.crEntrada).replace(',', '.'));
+                const crPar = parseInt(form.crParcelas);
+                const crMin = Number(String(form.crMinimo).replace(',', '.'));
+                if (isNaN(crEnt) || crEnt < 10 || crEnt > 90) return alert('A entrada do crediário deve ser entre 10% e 90%.');
+                if (isNaN(crPar) || crPar < 1 || crPar > 12) return alert('As parcelas do crediário devem ser entre 1 e 12.');
+                if (isNaN(crMin) || crMin < 0) return alert('Valor mínimo do crediário inválido.');
+                if (form.crAtivo && !crediarioAtivoAntes && !confirm('Ligar o Crediário Elora para TODOS os clientes? Confira antes: CNPJ, contrato revisado por advogado e conta para consulta de CPF.')) return;
                 setSalvando(true);
                 try {
                     const { db, doc, setDoc } = await getFb();
                     await setDoc(doc(db, 'config', 'loja'), {
+                        crediario: { ativo: !!form.crAtivo, entradaPct: crEnt, maxParcelas: crPar, valorMinimo: crMin, vendedor: String(form.crVendedor || '').trim().slice(0, 200) || CREDIARIO_PADRAO.vendedor },
                         pixDesconto: pix, parcelas: parc, bannerSegundos: seg,
                         avisosTopo: form.avisos.split('\n').map(s => s.trim()).filter(Boolean).slice(0, 8),
                         atualizadoEm: new Date().toISOString()
@@ -1722,6 +2019,26 @@ const { useState, useEffect, useRef, useContext } = React;
                         <label className={rotulo}>Frases da faixa preta do topo (uma por linha)</label>
                         <textarea rows="5" value={form.avisos} onChange={e => setForm({ ...form, avisos: e.target.value })} className={campo} placeholder={avisosPadrao({ pixDesconto: pixN, parcelas: parcN }).join('\n')} />
                         <p className="text-[10px] text-slate-400 mt-1">Deixe em branco para usar as frases padrão (mostradas acima em cinza). Use para Black Friday, Natal, cupons do momento etc. Máximo 8 frases.</p>
+                    </div>
+                    <div className="border-t border-slate-200 dark:border-slate-800 pt-6 space-y-4">
+                        <h3 className="text-lg font-serif flex items-center gap-2"><Icon name="calendar-check" className="w-5 h-5 text-elora-gold" /> Crediário Elora</h3>
+                        <label className={`flex items-start gap-3 p-4 rounded-md border cursor-pointer ${form.crAtivo ? 'border-emerald-400 bg-emerald-50 dark:bg-emerald-900/20' : 'border-slate-200 dark:border-slate-700'}`}>
+                            <input type="checkbox" checked={form.crAtivo} onChange={e => setForm({ ...form, crAtivo: e.target.checked })} className="mt-0.5 w-4 h-4 accent-elora-gold" />
+                            <span className="text-sm"><strong>{form.crAtivo ? 'Ligado para todos os clientes' : 'Desligado para o público'}</strong><span className="block text-xs text-slate-500 mt-1">Desligado, só aparece em navegadores com o modo de teste (abra o site com <code>?crediario=teste</code>; para sair, <code>?crediario=sair</code>).</span></span>
+                        </label>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                            <div><label className={rotulo}>Entrada (%)</label><input type="number" min="10" max="90" step="1" value={form.crEntrada} onChange={e => setForm({ ...form, crEntrada: e.target.value })} className={campo} /></div>
+                            <div><label className={rotulo}>Máx. de parcelas</label><input type="number" min="1" max="12" value={form.crParcelas} onChange={e => setForm({ ...form, crParcelas: e.target.value })} className={campo} /></div>
+                            <div><label className={rotulo}>Compra mínima (R$)</label><input type="number" min="0" step="10" value={form.crMinimo} onChange={e => setForm({ ...form, crMinimo: e.target.value })} className={campo} /></div>
+                        </div>
+                        <div>
+                            <label className={rotulo}>Vendedor no contrato (nome, CPF ou CNPJ e endereço)</label>
+                            <input value={form.crVendedor} onChange={e => setForm({ ...form, crVendedor: e.target.value })} className={campo} placeholder="Elora Parfums — CNPJ 00.000.000/0001-00 — Rua..., Cidade/UF" />
+                            <p className="text-[10px] text-slate-400 mt-1">Aparece no topo de cada contrato. Quando abrir o CNPJ, coloque razão social, CNPJ e endereço aqui.</p>
+                        </div>
+                        {(() => { const s = simularCrediario(400, { entradaPct: Number(form.crEntrada) || 30 }, parseInt(form.crParcelas) || 1); return (
+                            <div className="text-xs text-slate-500 bg-slate-50 dark:bg-slate-800/50 rounded-md p-3">Prévia num pedido de {brl(400)}: entrada de <strong>{brl(s.entrada)}</strong> + {parseInt(form.crParcelas) || 1}x de <strong>{brl(s.parcela)}</strong> sem juros.</div>
+                        ); })()}
                     </div>
                     <button type="submit" disabled={salvando} className="w-full bg-elora-gold text-white py-3.5 text-xs font-bold uppercase tracking-widest rounded-md hover:bg-slate-900 transition-colors">{salvando ? 'Salvando...' : salvo ? '✓ Salvo! Já está no site' : 'Salvar configurações'}</button>
                 </form>
@@ -1959,6 +2276,239 @@ const { useState, useEffect, useRef, useContext } = React;
             );
         }
 
+        // ===== PAINEL: CREDIÁRIO (análise, antifraude, contrato e parcelas) =====
+        function AdminCrediario({ darkMode }) {
+            const cfg = useContext(ConfigLoja);
+            const [lista, setLista] = useState(null);
+            const [filtro, setFiltro] = useState('analisar');
+            const [selId, setSelId] = useState(null);
+            const [ocupado, setOcupado] = useState(false);
+            const [credForm, setCredForm] = useState({ score: '', restricoes: '', obs: '' });
+            const [idObs, setIdObs] = useState('');
+            const [nDecisao, setNDecisao] = useState('');
+            const [obsInterna, setObsInterna] = useState('');
+
+            const carregar = async () => {
+                try { const d = await chamarCrediario('admin-listar'); setLista(d.crediarios || []); }
+                catch (e) { alert(e.message); setLista([]); }
+            };
+            useEffect(() => { carregar(); }, []);
+
+            const filtros = [
+                ['analisar', 'Para analisar', c => c.status === 'Em análise'],
+                ['contrato', 'Aguardando contrato', c => c.status === 'Aprovado'],
+                ['ativos', 'Ativos', c => c.status === 'Ativo'],
+                ['atraso', 'Em atraso', c => c.status === 'Ativo' && c.maiorAtraso > 0],
+                ['devolver', 'Devolver entrada', c => c.recusa && c.recusa.escolha === 'reembolso' && !c.recusa.reembolsoFeito],
+                ['todos', 'Todos', () => true]
+            ];
+            const visiveis = (lista || []).filter((filtros.find(f => f[0] === filtro) || filtros[5])[2]);
+            const sel = (lista || []).find(c => c.id === selId) || null;
+            useEffect(() => {
+                if (!sel) return;
+                setCredForm({ score: sel.credito && sel.credito.score != null ? String(sel.credito.score) : '', restricoes: (sel.credito && sel.credito.restricoes) || '', obs: (sel.credito && sel.credito.obs) || '' });
+                setIdObs((sel.identidade && sel.identidade.obs) || '');
+                setNDecisao(String(sel.valores.nParcelas));
+                setObsInterna(sel.obsInterna || '');
+            }, [selId, lista]);
+
+            const agir = async (acao, dados, msgOk) => {
+                setOcupado(true);
+                try { const r = await chamarCrediario(acao, { id: sel.id, ...dados }); await carregar(); if (msgOk) alert(msgOk); return r; }
+                catch (e) { alert(e.message); }
+                finally { setOcupado(false); }
+            };
+            const wa = (tel, msg) => `https://wa.me/55${String(tel || '').replace(/\D/g, '').replace(/^55(?=\d{10,11}$)/, '')}?text=${encodeURIComponent(msg)}`;
+            const site = window.location.origin;
+            const card = `${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-100'} border rounded-xl shadow-xl`;
+            const campo = `w-full ${darkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-slate-50 border-slate-200'} border p-2.5 text-sm outline-none focus:border-elora-gold rounded-md`;
+            const rot = "block text-[10px] text-slate-400 uppercase tracking-widest mb-1 font-semibold";
+            const sec = "border-t border-slate-100 dark:border-slate-800 pt-4 mt-4";
+            const b1 = "bg-elora-gold text-white px-4 py-2.5 text-[11px] font-bold uppercase tracking-widest rounded-md hover:bg-slate-900 disabled:opacity-50";
+            const b2 = "border border-slate-300 dark:border-slate-600 px-4 py-2.5 text-[11px] font-bold uppercase tracking-widest rounded-md hover:border-elora-gold disabled:opacity-50";
+            const bR = "border border-red-300 text-red-600 px-4 py-2.5 text-[11px] font-bold uppercase tracking-widest rounded-md hover:bg-red-50 dark:hover:bg-red-900/20 disabled:opacity-50";
+            const Check = ({ ok, aviso, children }) => (
+                <div className="flex gap-2 text-sm"><Icon name={ok ? 'check-circle-2' : aviso ? 'alert-triangle' : 'x-circle'} className={`w-4 h-4 mt-0.5 shrink-0 ${ok ? 'text-emerald-500' : aviso ? 'text-amber-500' : 'text-red-500'}`} /><span>{children}</span></div>
+            );
+
+            if (lista === null) return <div className="flex justify-center py-16"><Icon name="loader-2" className="w-6 h-6 animate-spin text-elora-gold" /></div>;
+
+            return (
+                <div className="animate-fade-in space-y-6">
+                    {!(cfg.crediario && cfg.crediario.ativo) && (
+                        <div className="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300 text-xs p-3 rounded-md">
+                            O crediário está <strong>desligado para o público</strong>. Para testar com uma conta de cliente, abra <code>{site}/?crediario=teste</code> no navegador. Ligue em Configurações quando estiver pronto.
+                        </div>
+                    )}
+                    <div className="flex flex-wrap gap-2">
+                        {filtros.map(([k, t, f]) => {
+                            const n = (lista || []).filter(f).length;
+                            return <button key={k} onClick={() => { setFiltro(k); setSelId(null); }} className={`px-3 py-1.5 rounded-full text-[11px] font-bold uppercase tracking-wider border ${filtro === k ? 'bg-elora-gold border-elora-gold text-white' : 'border-slate-300 dark:border-slate-700 text-slate-500'}`}>{t} {k !== 'todos' && n > 0 ? `(${n})` : ''}</button>;
+                        })}
+                        <button onClick={carregar} className="ml-auto text-xs text-slate-400 hover:text-elora-gold flex items-center gap-1"><Icon name="refresh-cw" className="w-3.5 h-3.5" /> Atualizar</button>
+                    </div>
+
+                    <div className="grid grid-cols-1 xl:grid-cols-5 gap-6 items-start">
+                        <div className={`${card} xl:col-span-2 overflow-hidden`}>
+                            {visiveis.length === 0 ? <p className="text-sm text-slate-400 text-center py-12">Nada por aqui.</p> : (
+                                <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                                    {visiveis.map(c => (
+                                        <button key={c.id} onClick={() => setSelId(c.id)} className={`w-full text-left p-4 flex items-center justify-between gap-3 hover:bg-slate-50 dark:hover:bg-slate-800/50 ${selId === c.id ? 'bg-elora-gold/10' : ''}`}>
+                                            <div className="min-w-0">
+                                                <p className="text-sm font-semibold truncate">{c.cliente.nome}</p>
+                                                <p className="text-[11px] text-slate-400">{c.codigo} · {brl(c.valores.total)} · {dataBR(c.criadoEm)}</p>
+                                            </div>
+                                            <div className="text-right shrink-0">
+                                                <span className={`text-[9px] font-bold uppercase tracking-widest px-2 py-1 rounded-full ${STATUS_CRED_CORES[c.status] || ''}`}>{c.status}</span>
+                                                {c.maiorAtraso > 0 && <p className="text-[10px] text-red-500 font-bold mt-1">{c.maiorAtraso} dia(s) de atraso</p>}
+                                            </div>
+                                        </button>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+
+                        <div className={`${card} xl:col-span-3 p-5 sm:p-6`}>
+                            {!sel ? <p className="text-sm text-slate-400 text-center py-12">Escolha um crediário na lista.</p> : (() => {
+                                const c = sel, ch = c.checagens || {};
+                                const end = [c.cliente.rua, c.cliente.numero, c.cliente.complemento, c.cliente.bairro, `${c.cliente.cidade}/${c.cliente.uf}`, c.cliente.cep].filter(Boolean).join(', ');
+                                return (
+                                    <div>
+                                        <div className="flex flex-wrap justify-between items-start gap-3">
+                                            <div>
+                                                <h3 className="font-serif text-xl">{c.cliente.nome}</h3>
+                                                <p className="text-xs text-slate-400">{c.codigo} · pedido {c.pedidoNsu} · {dataBR(c.criadoEm)}</p>
+                                            </div>
+                                            <span className={`text-[10px] font-bold uppercase tracking-widest px-2.5 py-1 rounded-full ${STATUS_CRED_CORES[c.status] || ''}`}>{c.status}</span>
+                                        </div>
+                                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-4 text-center">
+                                            {[['Total', brl(c.valores.total)], ['Entrada', brl(c.valores.entrada)], ['Parcelas', `${c.valores.nParcelas}x`], ['Renda', c.cadastro.renda]].map(([k, v]) => (
+                                                <div key={k} className="bg-slate-50 dark:bg-slate-800/50 rounded-md p-2"><p className="text-[10px] text-slate-400 uppercase tracking-widest">{k}</p><p className="text-sm font-semibold">{v}</p></div>
+                                            ))}
+                                        </div>
+                                        <div className="text-xs text-slate-500 mt-3 space-y-0.5">
+                                            <p>CPF {c.cpf.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, '$1.$2.$3-$4')} · {ch.idade ?? '—'} anos · {c.cliente.email}</p>
+                                            <p>WhatsApp <a className="text-elora-gold font-semibold" href={wa(c.cliente.telefone, `Olá, ${c.cliente.nome.split(' ')[0]}! Aqui é da Elora Parfums, sobre o seu Crediário ${c.codigo}.`)} target="_blank" rel="noreferrer">{c.cliente.telefone}</a> · Entrega: {end}</p>
+                                        </div>
+
+                                        <div className={sec}>
+                                            <p className={rot}>Antifraude</p>
+                                            <div className="space-y-1.5">
+                                                <Check ok={ch.cpfValido}>CPF {ch.cpfValido ? 'válido' : 'inválido'}</Check>
+                                                <Check ok={ch.maiorDeIdade}>{ch.maiorDeIdade ? 'Maior de 18 anos' : 'Menor de idade ou data inválida'}</Check>
+                                                <Check ok={ch.entradaPaga && ch.valorEntradaOk} aviso={ch.entradaPaga && !ch.valorEntradaOk}>{!ch.entradaPaga ? 'Entrada ainda não paga' : ch.valorEntradaOk ? `Entrada paga (${brl(c.entrada.valorPago)} via ${c.entrada.metodo || '—'})` : `Entrada paga com valor abaixo do esperado (${brl(c.entrada.valorPago)})`}</Check>
+                                                {ch.entradaPaga && <Check aviso>Confira no app da InfinitePay se o pagador da entrada é {c.cliente.nome} (PIX de terceiros = sinal de fraude){c.entrada.comprovante && <> · <a href={c.entrada.comprovante} target="_blank" rel="noreferrer" className="text-elora-gold font-semibold">comprovante</a></>}</Check>}
+                                                <Check ok={c.identidade.status === 'aprovada'} aviso={c.identidade.status === 'pendente'}>Identidade: {c.identidade.status === 'aprovada' ? 'confirmada por vídeo' : c.identidade.status === 'reprovada' ? 'REPROVADA' : 'pendente (chamada de vídeo)'}</Check>
+                                                <Check ok={!!c.credito || ch.recorrente} aviso={!c.credito && !ch.recorrente}>{c.credito ? `Crédito consultado: score ${c.credito.score ?? '—'}, ${c.credito.restricoes === 'sim' ? 'COM restrições' : 'sem restrições'}` : ch.recorrente ? 'Cliente recorrente sem atraso (pode pular a consulta)' : 'Consulta de crédito pendente'}</Check>
+                                            </div>
+                                        </div>
+
+                                        {c.status === 'Em análise' && (
+                                            <>
+                                                <div className={sec}>
+                                                    <p className={rot}>1. Identidade (chamada de vídeo)</p>
+                                                    <p className="text-xs text-slate-500 mb-2">Faça uma chamada de vídeo pelo WhatsApp: peça o documento com foto ao lado do rosto, confira nome, CPF e foto, e peça para virar o rosto. Não guarde prints do documento.</p>
+                                                    <div className="flex flex-wrap gap-2 mb-2">
+                                                        <a href={wa(c.cliente.telefone, `Olá, ${c.cliente.nome.split(' ')[0]}! Recebemos a entrada do seu Crediário Elora ${c.codigo}. Para sua segurança, vamos confirmar sua identidade numa chamada de vídeo rápida (2 min). Pode ser agora? Tenha seu RG ou CNH em mãos.`)} target="_blank" rel="noreferrer" className={`${b2} inline-flex items-center gap-1.5`}><IconeWhats className="w-3.5 h-3.5" /> Chamar para vídeo</a>
+                                                        <button disabled={ocupado} onClick={() => agir('admin-atualizar', { identidade: { status: 'aprovada', obs: idObs } })} className={b1}>Identidade confirmada</button>
+                                                        <button disabled={ocupado} onClick={() => agir('admin-atualizar', { identidade: { status: 'reprovada', obs: idObs } })} className={bR}>Reprovar</button>
+                                                    </div>
+                                                    <input value={idObs} onChange={e => setIdObs(e.target.value)} className={campo} placeholder="Observação (ex.: documento CNH conferido, rosto confere)" />
+                                                </div>
+                                                <div className={sec}>
+                                                    <p className={rot}>2. Consulta de crédito</p>
+                                                    <p className="text-xs text-slate-500 mb-2">Consulte o CPF {c.cpf.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, '$1.$2.$3-$4')} no <a href="https://www.serasaexperian.com.br/" target="_blank" rel="noreferrer" className="text-elora-gold font-semibold">portal da Serasa Experian</a> e registre só o resultado. Faça isso depois da identidade, para não pagar consulta à toa.</p>
+                                                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                                                        <input type="number" value={credForm.score} onChange={e => setCredForm({ ...credForm, score: e.target.value })} className={campo} placeholder="Score (0–1000)" />
+                                                        <select value={credForm.restricoes} onChange={e => setCredForm({ ...credForm, restricoes: e.target.value })} className={campo}><option value="">Restrições?</option><option value="nao">Sem restrições</option><option value="sim">Com restrições</option></select>
+                                                        <button disabled={ocupado} onClick={() => agir('admin-atualizar', { credito: { ...credForm, fonte: 'Serasa' } })} className={b2}>Salvar resultado</button>
+                                                    </div>
+                                                    <input value={credForm.obs} onChange={e => setCredForm({ ...credForm, obs: e.target.value })} className={`${campo} mt-2`} placeholder="Observação (opcional)" />
+                                                </div>
+                                                <div className={sec}>
+                                                    <p className={rot}>3. Decisão</p>
+                                                    <div className="flex flex-wrap items-center gap-2">
+                                                        <select value={nDecisao} onChange={e => setNDecisao(e.target.value)} className={`${campo} w-auto`}>{Array.from({ length: (cfg.crediario || CREDIARIO_PADRAO).maxParcelas }, (_, i) => i + 1).map(k => <option key={k} value={k}>{k}x de {brl((c.valores.total - c.valores.entrada) / k)}</option>)}</select>
+                                                        <button disabled={ocupado} onClick={async () => { if (!confirm(`Aprovar o crediário de ${c.cliente.nome} em ${nDecisao}x?`)) return; const r = await agir('admin-decidir', { decisao: 'aprovar', nParcelas: nDecisao }); if (r) window.open(wa(c.cliente.telefone, `Boa notícia, ${c.cliente.nome.split(' ')[0]}! Seu Crediário Elora ${c.codigo} foi aprovado. Para o perfume ir para separação, aceite o contrato em Minha Conta: ${site}`), '_blank'); }} className={b1}>Aprovar</button>
+                                                        <button disabled={ocupado} onClick={async () => { const motivo = prompt('Motivo interno da recusa (o cliente não vê):', ''); if (motivo === null) return; const r = await agir('admin-decidir', { decisao: 'recusar', motivo }); if (r) window.open(wa(c.cliente.telefone, `Olá, ${c.cliente.nome.split(' ')[0]}. Infelizmente não conseguimos aprovar o Crediário ${c.codigo} desta vez. Em Minha Conta você pode terminar a compra no cartão ou PIX com a entrada abatida, ou pedir a devolução da entrada: ${site}`), '_blank'); }} className={bR}>Recusar</button>
+                                                    </div>
+                                                </div>
+                                            </>
+                                        )}
+
+                                        {c.status === 'Aprovado' && (
+                                            <div className={sec}>
+                                                <p className="text-sm">Aprovado em {dataBR(c.aprovadoEm)}. Aguardando o cliente aceitar o contrato em Minha Conta.</p>
+                                                <a href={wa(c.cliente.telefone, `Olá, ${c.cliente.nome.split(' ')[0]}! Seu Crediário Elora ${c.codigo} está aprovado. Falta só aceitar o contrato em Minha Conta para enviarmos o perfume: ${site}`)} target="_blank" rel="noreferrer" className={`${b2} inline-flex items-center gap-1.5 mt-2`}><IconeWhats className="w-3.5 h-3.5" /> Lembrar o cliente</a>
+                                            </div>
+                                        )}
+
+                                        {['Ativo', 'Quitado'].includes(c.status) && (
+                                            <div className={sec}>
+                                                <p className={rot}>Parcelas</p>
+                                                <div className="overflow-x-auto">
+                                                    <table className="w-full text-sm">
+                                                        <thead><tr className="text-[10px] uppercase tracking-widest text-slate-400 text-left"><th className="py-2 pr-2 font-semibold">Nº</th><th className="py-2 pr-2 font-semibold">Vencimento</th><th className="py-2 pr-2 font-semibold">Valor</th><th className="py-2 pr-2 font-semibold">Situação</th><th className="py-2 font-semibold">Ações</th></tr></thead>
+                                                        <tbody>
+                                                            {c.parcelas.map(p => (
+                                                                <tr key={p.n} className="border-t border-slate-100 dark:border-slate-800 align-top">
+                                                                    <td className="py-2.5 pr-2 font-semibold">{p.n}ª</td>
+                                                                    <td className="py-2.5 pr-2">{dataBR(p.vencimento)}</td>
+                                                                    <td className="py-2.5 pr-2">{brl(p.status === 'paga' ? (p.valorPago || p.valor) : (p.atualizado ? p.atualizado.valor : p.valor))}</td>
+                                                                    <td className="py-2.5 pr-2 text-xs">
+                                                                        {p.status === 'paga' ? <span className="text-emerald-600 font-semibold">Paga {dataBR(p.pagaEm)}{p.manual ? ' (manual)' : ''}</span> : p.atraso > 0 ? <span className="text-red-500 font-semibold">{p.atraso} dia(s) em atraso</span> : <span className="text-slate-500">Em aberto</span>}
+                                                                        {p.negativacao && p.negativacao.enviadoEm && <span className={`block ${p.negativacao.baixaEm ? 'text-slate-400' : 'text-red-600 font-semibold'}`}>Negativada {dataBR(p.negativacao.enviadoEm)}{p.negativacao.baixaEm ? ` · baixa ${dataBR(p.negativacao.baixaEm)}` : ''}</span>}
+                                                                        {p.status === 'paga' && p.negativacao && p.negativacao.enviadoEm && !p.negativacao.baixaEm && <span className="block text-red-600 font-bold">DAR BAIXA em até 5 dias úteis!</span>}
+                                                                    </td>
+                                                                    <td className="py-2.5">
+                                                                        <div className="flex flex-wrap gap-1.5">
+                                                                            {p.status !== 'paga' && <a href={wa(c.cliente.telefone, p.atraso > 0 ? `Olá, ${c.cliente.nome.split(' ')[0]}. A ${p.n}ª parcela do seu Crediário Elora venceu em ${dataBR(p.vencimento)}. Valor atualizado hoje: ${brl(p.atualizado ? p.atualizado.valor : p.valor)}. Pague em Minha Conta: ${site} — qualquer dúvida, estamos aqui.` : `Olá, ${c.cliente.nome.split(' ')[0]}! Lembrete: a ${p.n}ª parcela do seu Crediário Elora, de ${brl(p.valor)}, vence em ${dataBR(p.vencimento)}. Pague por PIX ou cartão em Minha Conta: ${site}`)} target="_blank" rel="noreferrer" className="text-[10px] font-bold uppercase tracking-wider text-emerald-600 border border-emerald-300 rounded px-2 py-1">Cobrar</a>}
+                                                                            {p.status !== 'paga' && <button disabled={ocupado} onClick={() => { const v = prompt(`Valor recebido na ${p.n}ª parcela (fora do site):`, String((p.atualizado ? p.atualizado.valor : p.valor).toFixed(2))); if (v === null) return; agir('admin-parcela', { n: p.n, op: 'paga-manual', valor: Number(String(v).replace(',', '.')) }); }} className="text-[10px] font-bold uppercase tracking-wider border border-slate-300 dark:border-slate-600 rounded px-2 py-1">Marcar paga</button>}
+                                                                            {p.status !== 'paga' && p.atraso > 0 && !(p.negativacao && p.negativacao.enviadoEm) && <button disabled={ocupado} onClick={() => { if (!confirm(`Registrar que a ${p.n}ª parcela foi enviada para negativação?\n\nAntes, no portal da Serasa: confira valor e dados (negativação indevida gera processo). A Serasa avisa o cliente e dá prazo para pagar antes de incluir.\n\nSe o cliente pagar depois, a baixa é obrigatória em até 5 dias úteis.`)) return; agir('admin-parcela', { n: p.n, op: 'negativada' }); }} className="text-[10px] font-bold uppercase tracking-wider border border-red-300 text-red-600 rounded px-2 py-1">Negativei</button>}
+                                                                            {p.negativacao && p.negativacao.enviadoEm && !p.negativacao.baixaEm && p.status === 'paga' && <button disabled={ocupado} onClick={() => agir('admin-parcela', { n: p.n, op: 'baixa' })} className="text-[10px] font-bold uppercase tracking-wider bg-red-600 text-white rounded px-2 py-1">Baixa feita</button>}
+                                                                        </div>
+                                                                    </td>
+                                                                </tr>
+                                                            ))}
+                                                        </tbody>
+                                                    </table>
+                                                </div>
+                                                {c.contrato && <p className="text-[11px] text-slate-400 mt-3">Contrato aceito em {new Date(c.contrato.aceitoEm).toLocaleString('pt-BR')} · IP {c.contrato.ip || '—'} · código {String(c.contrato.hash || '').slice(0, 16)}…</p>}
+                                            </div>
+                                        )}
+
+                                        {c.status === 'Recusado' && (
+                                            <div className={sec}>
+                                                <p className="text-sm">Recusado em {dataBR(c.recusa && c.recusa.em)}{c.recusa && c.recusa.motivoInterno ? ` · motivo: ${c.recusa.motivoInterno}` : ''}.</p>
+                                                <p className="text-sm text-slate-500 mt-1">{c.recusa && c.recusa.escolha === 'restante' ? 'Cliente escolheu pagar o restante (link gerado).' : c.recusa && c.recusa.escolha === 'reembolso' ? 'Cliente pediu a devolução da entrada.' : 'Aguardando o cliente escolher: pagar o restante ou receber a entrada de volta.'}</p>
+                                                {c.entrada && c.entrada.pago && <button disabled={ocupado} onClick={() => { if (confirm(`Confirma que JÁ devolveu ${brl(c.entrada.valorPago || c.valores.entrada)} ao cliente pelo app da InfinitePay?`)) agir('admin-reembolso', {}, 'Registrado. Pedido cancelado.'); }} className={`${b1} mt-3`}>Reembolso feito</button>}
+                                            </div>
+                                        )}
+
+                                        {['Aguardando entrada', 'Em análise', 'Aprovado'].includes(c.status) && (
+                                            <div className="mt-4">
+                                                <button disabled={ocupado} onClick={async () => { const motivo = prompt('Cancelar este crediário (ex.: suspeita de fraude). Motivo:', ''); if (motivo === null) return; const r = await agir('admin-cancelar', { motivo }); if (r && r.avisoEntrada) alert('Atenção: a entrada já foi paga. Devolva o valor ao cliente pelo app da InfinitePay.'); }} className="text-[11px] text-red-500 hover:underline">Cancelar crediário</button>
+                                            </div>
+                                        )}
+
+                                        <div className={sec}>
+                                            <p className={rot}>Anotações internas</p>
+                                            <textarea rows="2" value={obsInterna} onChange={e => setObsInterna(e.target.value)} className={campo} placeholder="Só a loja vê" />
+                                            <button disabled={ocupado} onClick={() => agir('admin-atualizar', { obs: obsInterna }, 'Anotação salva.')} className={`${b2} mt-2`}>Salvar anotação</button>
+                                        </div>
+                                        <div className={sec}>
+                                            <p className={rot}>Histórico</p>
+                                            <div className="space-y-1">{(c.historico || []).slice().reverse().map((h, i) => <p key={i} className="text-xs text-slate-500"><span className="text-slate-400">{new Date(h.em).toLocaleString('pt-BR')}</span> · {h.o}</p>)}</div>
+                                        </div>
+                                    </div>
+                                );
+                            })()}
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+
         function AdminDashboard({ produtos, setProdutos, darkMode, logout, recarregarConfig, recarregarBanners }) {
             const [aba, setAba] = useState('resumo');
             const [pedidosAll, setPedidosAll] = useState([]);
@@ -2118,13 +2668,14 @@ const { useState, useEffect, useRef, useContext } = React;
                         <button onClick={logout} className="flex items-center gap-2 text-red-500 hover:text-red-700 text-xs font-semibold uppercase tracking-widest transition-colors"><Icon name="log-out" className="w-4 h-4" /> Sair do Painel</button>
                     </div>
                     <div className="flex border-b border-slate-200 dark:border-slate-800 mb-8 overflow-x-auto">
-                        {[['resumo', 'Resumo', 'bar-chart-3'], ['pedidos', 'Pedidos', 'package'], ['produtos', 'Catálogo', 'flask-conical'], ['banners', 'Banners', 'image'], ['cupons', 'Cupons', 'ticket'], ['config', 'Configurações', 'settings']].map(([k, t, ic]) => (
+                        {[['resumo', 'Resumo', 'bar-chart-3'], ['pedidos', 'Pedidos', 'package'], ['produtos', 'Catálogo', 'flask-conical'], ['banners', 'Banners', 'image'], ['cupons', 'Cupons', 'ticket'], ['crediario', 'Crediário', 'calendar-check'], ['config', 'Configurações', 'settings']].map(([k, t, ic]) => (
                             <button key={k} onClick={() => setAba(k)} className={`px-4 sm:px-6 py-3 text-xs font-bold uppercase tracking-widest transition-colors whitespace-nowrap flex items-center gap-2 ${aba === k ? 'border-b-2 border-elora-gold text-elora-gold' : 'text-slate-400 hover:text-slate-600 dark:hover:text-slate-200'}`}><Icon name={ic} className="w-4 h-4" /> {t}</button>
                         ))}
                     </div>
 
                     {aba === 'resumo' && <AdminResumo pedidos={pedidosAll} produtos={produtos} darkMode={darkMode} carregando={carregandoPedidos} irPedidos={() => { setAba('pedidos'); setFiltroStatus('Pago'); }} />}
                     {aba === 'cupons' && <AdminCupons darkMode={darkMode} />}
+                    {aba === 'crediario' && <AdminCrediario darkMode={darkMode} />}
                     {aba === 'banners' && <AdminBanners produtos={produtos} darkMode={darkMode} recarregarBanners={recarregarBanners} />}
                     {aba === 'config' && <AdminConfig darkMode={darkMode} recarregarConfig={recarregarConfig} />}
 
@@ -2324,7 +2875,17 @@ const { useState, useEffect, useRef, useContext } = React;
                             pixDesconto: (d.pixDesconto === undefined || d.pixDesconto === null) ? CONFIG_PADRAO.pixDesconto : (Number(d.pixDesconto) || 0),
                             parcelas: (d.parcelas === undefined || d.parcelas === null) ? CONFIG_PADRAO.parcelas : (parseInt(d.parcelas) || 1),
                             avisosTopo: Array.isArray(d.avisosTopo) ? d.avisosTopo.filter(Boolean) : [],
-                            bannerSegundos: Math.min(30, Math.max(3, Number(d.bannerSegundos) || CONFIG_PADRAO.bannerSegundos))
+                            bannerSegundos: Math.min(30, Math.max(3, Number(d.bannerSegundos) || CONFIG_PADRAO.bannerSegundos)),
+                            crediario: (() => {
+                                const c = d.crediario || {};
+                                return {
+                                    ativo: c.ativo === true,
+                                    entradaPct: Math.min(90, Math.max(10, Number(c.entradaPct ?? CREDIARIO_PADRAO.entradaPct) || CREDIARIO_PADRAO.entradaPct)),
+                                    maxParcelas: Math.min(12, Math.max(1, parseInt(c.maxParcelas ?? CREDIARIO_PADRAO.maxParcelas) || CREDIARIO_PADRAO.maxParcelas)),
+                                    valorMinimo: Math.max(0, Number(c.valorMinimo ?? CREDIARIO_PADRAO.valorMinimo) || 0),
+                                    vendedor: c.vendedor || CREDIARIO_PADRAO.vendedor
+                                };
+                            })()
                         });
                     }
                 } catch (e) { console.error(e); }
@@ -2360,9 +2921,26 @@ const { useState, useEffect, useRef, useContext } = React;
             useEffect(() => { try { localStorage.setItem('elora_dark', darkMode ? '1' : '0'); } catch (e) {} }, [darkMode]);
 
             // Retorno da InfinitePay: o /api/checkout deve usar redirect_url = https://site-elora.vercel.app/?pedido=ELORA-...
+            const [destacarCrediario, setDestacarCrediario] = useState(false);
             useEffect(() => {
                 const params = new URLSearchParams(window.location.search);
                 const nsu = params.get('pedido') || params.get('order_nsu');
+                const modo = params.get('crediario');
+                // ?crediario=teste mostra o crediário neste navegador antes de ser ligado; ?crediario=sair desfaz
+                if (modo === 'teste' || modo === 'sair') {
+                    try { if (modo === 'teste') localStorage.setItem('elora_crediario_teste', '1'); else localStorage.removeItem('elora_crediario_teste'); } catch (e) {}
+                    alert(modo === 'teste' ? 'Modo de teste do Crediário Elora ligado neste navegador.' : 'Modo de teste do crediário desligado.');
+                    window.history.replaceState({}, '', '/');
+                    return;
+                }
+                // Volta da InfinitePay depois de pagar entrada, parcela ou restante do crediário
+                if ((nsu && nsu.startsWith('CRD-')) || modo === '1') {
+                    if (nsu && /^CRD-[A-Za-z0-9]+-(E|R)-/.test(nsu)) setCart([]);
+                    setDestacarCrediario(true);
+                    setView('account');
+                    window.history.replaceState({}, '', '/');
+                    return;
+                }
                 if (nsu) {
                     setPedidoConfirmado(nsu);
                     setCart([]);
@@ -2587,7 +3165,7 @@ const { useState, useEffect, useRef, useContext } = React;
 
                     <main className="flex-grow">
                         {view === 'admin' && user && user.role === 'admin' && <AdminDashboard produtos={produtos} setProdutos={setProdutos} darkMode={darkMode} logout={logout} recarregarConfig={carregarConfig} recarregarBanners={carregarBanners} />}
-                        {view === 'account' && user && user.role !== 'admin' && <CustomerAccount user={user} setUser={setUser} logout={logout} voltar={() => irPara('store')} irFavoritos={() => irPara('favorites')} darkMode={darkMode} />}
+                        {view === 'account' && user && user.role !== 'admin' && <CustomerAccount user={user} setUser={setUser} logout={logout} voltar={() => irPara('store')} irFavoritos={() => irPara('favorites')} darkMode={darkMode} destacarCrediario={destacarCrediario} />}
                         {view === 'account' && !user && !authCarregando && (
                             <div className="max-w-md mx-auto text-center py-24 px-4">
                                 <h2 className="text-2xl font-serif mb-4">Faça login para ver sua conta</h2>
