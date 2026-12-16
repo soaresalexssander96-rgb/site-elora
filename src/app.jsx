@@ -1658,11 +1658,19 @@ const { useState, useEffect, useRef, useContext } = React;
             const [contratos, setContratos] = useState({});
             const [aceite, setAceite] = useState({});
             const carregar = async () => {
-                try { const d = await chamarCrediario('meus'); setLista(d.crediarios || []); }
+                try {
+                    let pend = null;
+                    try { pend = JSON.parse(sessionStorage.getItem('elora_crd_confirmar') || 'null'); } catch (e) {}
+                    if (pend) {
+                        try { await chamarCrediario('confirmar-pagamento', pend); } catch (e) { console.error(e); }
+                        try { sessionStorage.removeItem('elora_crd_confirmar'); } catch (e) {}
+                    }
+                    const d = await chamarCrediario('meus'); setLista(d.crediarios || []);
+                }
                 catch (e) { console.error(e); setLista([]); }
             };
             useEffect(() => { carregar(); }, []);
-            const aguardando = (lista || []).some(c => c.status === 'Em análise' && c.identidade.status !== 'pendente' && c.identidade.status !== 'reenviar');
+            const aguardando = (lista || []).some(c => c.status === 'Aguardando entrada') || (lista || []).some(c => c.status === 'Em análise' && c.identidade.status !== 'pendente' && c.identidade.status !== 'reenviar');
             useEffect(() => {
                 if (!aguardando) return;
                 const t = setInterval(carregar, 30000);
@@ -2383,13 +2391,14 @@ const { useState, useEffect, useRef, useContext } = React;
 
             const filtros = [
                 ['analisar', 'Para analisar', c => c.status === 'Em análise'],
+                ['entrada', 'Aguardando entrada', c => c.status === 'Aguardando entrada'],
                 ['contrato', 'Aguardando contrato', c => c.status === 'Aprovado'],
                 ['ativos', 'Ativos', c => c.status === 'Ativo'],
                 ['atraso', 'Em atraso', c => c.status === 'Ativo' && c.maiorAtraso > 0],
                 ['devolver', 'Devolver entrada', c => c.recusa && c.recusa.escolha === 'reembolso' && !c.recusa.reembolsoFeito],
                 ['todos', 'Todos', () => true]
             ];
-            const visiveis = (lista || []).filter((filtros.find(f => f[0] === filtro) || filtros[5])[2]);
+            const visiveis = (lista || []).filter((filtros.find(f => f[0] === filtro) || filtros[filtros.length - 1])[2]);
             const sel = (lista || []).find(c => c.id === selId) || null;
             useEffect(() => {
                 if (!sel) return;
@@ -2551,6 +2560,14 @@ const { useState, useEffect, useRef, useContext } = React;
                                                     </div>
                                                 </div>
                                             </>
+                                        )}
+
+                                        {(c.status === 'Aguardando entrada' || (c.status === 'Cancelado' && !(c.entrada && c.entrada.pago))) && (
+                                            <div className={sec}>
+                                                <p className="text-sm">O site ainda não recebeu a confirmação da entrada de <strong>{brl(c.valores.entrada)}</strong>.</p>
+                                                <p className="text-xs text-slate-500 mt-1">Se o cliente pagou, confira no app da InfinitePay (código do pedido: <code>{c.entrada && c.entrada.order_nsu}</code>) e libere aqui.</p>
+                                                <button disabled={ocupado} onClick={() => { const v = prompt(`Confirmou no app da InfinitePay que a entrada foi paga? Digite o valor recebido:`, String(c.valores.entrada.toFixed(2))); if (v === null) return; agir('admin-entrada-manual', { valor: Number(String(v).replace(',', '.')) }, 'Entrada registrada. O cliente já pode enviar as fotos.'); }} className={`${b1} mt-3`}>Entrada recebida (conferi na InfinitePay)</button>
+                                            </div>
                                         )}
 
                                         {c.status === 'Aprovado' && (
@@ -3053,6 +3070,10 @@ const { useState, useEffect, useRef, useContext } = React;
                 // Volta da InfinitePay depois de pagar entrada, parcela ou restante do crediário
                 if ((nsu && nsu.startsWith('CRD-')) || modo === '1') {
                     if (nsu && /^CRD-[A-Za-z0-9]+-(E|R)-/.test(nsu)) setCart([]);
+                    // Guarda os dados do pagamento para Minha Conta conferir com a InfinitePay
+                    const tnsu = params.get('transaction_nsu') || params.get('transaction_id');
+                    const slug = params.get('slug') || params.get('invoice_slug');
+                    if (nsu && tnsu && slug) { try { sessionStorage.setItem('elora_crd_confirmar', JSON.stringify({ order_nsu: nsu, transaction_nsu: tnsu, slug, receipt_url: params.get('receipt_url') || '' })); } catch (e) {} }
                     setDestacarCrediario(true);
                     setView('account');
                     window.history.replaceState({}, '', '/');
