@@ -1,6 +1,16 @@
 // Links de pagamento da InfinitePay (usado pelo crediário: entrada, parcelas e restante).
 import { SITE_URL, INFINITE_TAG } from './_firebaseAdmin.js';
 
+// Confirma com a InfinitePay que um pagamento é real. Retorna a resposta do payment_check.
+export async function verificarPagamento({ order_nsu, transaction_nsu, slug }) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (process.env.INFINITE_API_KEY) headers['X-Api-Key'] = process.env.INFINITE_API_KEY;
+  const r = await fetch('https://api.checkout.infinitepay.io/payment_check', {
+    method: 'POST', headers, body: JSON.stringify({ handle: INFINITE_TAG, order_nsu, transaction_nsu, slug })
+  });
+  return r.json().catch(() => ({}));
+}
+
 const cents = (v) => Math.round((Number(v) || 0) * 100);
 
 // itens: [{ descricao, valor }] em reais. Retorna a URL do link.

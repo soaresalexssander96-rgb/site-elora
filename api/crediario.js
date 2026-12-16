@@ -3,12 +3,13 @@
 // Admin: admin-listar, admin-atualizar, admin-decidir, admin-parcela, admin-reembolso, admin-cancelar.
 import { db, adminAuth, SITE_URL } from './_firebaseAdmin.js';
 import { recalcularPedido } from './_pedido.js';
-import { criarLinkPagamento } from './_infinite.js';
+import { criarLinkPagamento, verificarPagamento } from './_infinite.js';
+import { lerConfig } from './_cupons.js';
 import { notificarTexto, notificarVenda } from './_notificar.js';
 import {
   arred, brl, ehAdmin, lerConfigCrediario, cpfValido, idade, calcularPlano, gerarVencimentos,
   valorAtualizado, diasAtraso, textoContrato, hashTexto, nsuEntrada, nsuParcela, nsuRestante,
-  paraCliente, efetivarVenda
+  paraCliente, efetivarVenda, lerNsu, registrarPagamentoCrediario
 } from './_crediario.js';
 
 const RENDAS = ['Até R$ 1.500', 'De R$ 1.500 a R$ 3.000', 'De R$ 3.000 a R$ 6.000', 'Acima de R$ 6.000'];
@@ -214,6 +215,19 @@ const ACOES = {
     throw erro(400, 'Opção inválida.');
   },
 
+  // Volta da InfinitePay: confere o pagamento com os dados que vêm no endereço (reforço caso o webhook atrase ou falhe)
+  async 'confirmar-pagamento'({ uid, body }) {
+    const order_nsu = String(body.order_nsu || ''), transaction_nsu = String(body.transaction_nsu || ''), slug = String(body.slug || '');
+    const info = lerNsu(order_nsu);
+    if (!info || !transaction_nsu || !slug) throw erro(400, 'Dados de pagamento incompletos.');
+    await carregarDoCliente(info.id, uid);
+    const conf = await verificarPagamento({ order_nsu, transaction_nsu, slug });
+    if (!conf.success || !conf.paid) return { resultado: 'não confirmado' };
+    const { pixDesconto } = await lerConfig();
+    const resultado = await registrarPagamentoCrediario(info, { order_nsu, transaction_nsu, conf, body: { receipt_url: body.receipt_url || '' }, pixDesconto });
+    return { resultado };
+  },
+
   async 'enviar-foto'({ uid, body }) {
     const { c } = await carregarDoCliente(body.id, uid);
     const st = c.identidade && c.identidade.status;
@@ -244,6 +258,20 @@ const ACOES = {
   },
 
   // ===== ADMIN =====
+  // Entrada conferida no app da InfinitePay e marcada à mão (quando a confirmação automática não chega)
+  async 'admin-entrada-manual'({ body }) {
+    const { c } = await carregar(body.id);
+    if (c.entrada && c.entrada.pago) throw erro(409, 'A entrada já está registrada como paga.');
+    if (!['Aguardando entrada', 'Cancelado'].includes(c.status)) throw erro(409, 'Este crediário não está aguardando entrada.');
+    const valor = Number(body.valor) || c.valores.entrada;
+    const { pixDesconto } = await lerConfig();
+    const resultado = await registrarPagamentoCrediario({ id: body.id, tipo: 'E', n: null }, {
+      order_nsu: c.entrada.order_nsu, transaction_nsu: 'manual-' + Date.now(),
+      conf: { paid_amount: Math.round(valor * 100), capture_method: 'conferido no app (manual)' }, body: {}, pixDesconto
+    });
+    return { ok: true, resultado };
+  },
+
   async 'admin-fotos'({ body }) {
     const { c } = await carregar(body.id);
     const fotos = {};

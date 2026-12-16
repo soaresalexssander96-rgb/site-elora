@@ -191,9 +191,10 @@ export async function registrarPagamentoCrediario(info, { order_nsu, transaction
       const esperado = Math.round((c.valores.entrada || 0) * 100);
       const entrada = { ...c.entrada, ...dadosPag, pago: true, valorAbaixo: esperado > 0 && pagoCents < Math.floor(esperado * fator) - 1 };
       hist.push({ em: dadosPag.pagoEm, o: `Entrada paga (${brl(dadosPag.valorPago)})` });
-      t.update(ref, { entrada, status: 'Em análise', historico: hist });
+      // O Firestore exige todas as leituras antes de qualquer escrita na transação
       const pedRef = db.collection('pedidos').doc(c.pedidoId);
       const ped = await t.get(pedRef);
+      t.update(ref, { entrada, status: 'Em análise', historico: hist });
       if (ped.exists && ['Aguardando Pagamento', 'Cancelado'].includes(ped.data().status)) t.update(pedRef, { status: 'Crediário em análise' });
       resultado = 'entrada';
     } else if (info.tipo === 'P') {
