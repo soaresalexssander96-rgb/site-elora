@@ -163,6 +163,7 @@ export function paraCliente(id, c) {
     id, codigo: c.codigo, status: c.status, criadoEm: c.criadoEm, pedidoNsu: c.pedidoNsu,
     itens: c.itens, valores: c.valores, parcelas: (c.parcelas || []).map(p => ({ ...p, atualizado: p.status === 'paga' ? null : valorAtualizado(p) })),
     linkEntrada: c.status === 'Aguardando entrada' ? (c.entrada && c.entrada.link) : null,
+    entradaNsu: c.status === 'Aguardando entrada' ? (c.entrada && c.entrada.order_nsu) : null,
     identidade: { status: (c.identidade && c.identidade.status) || 'pendente', codigo: c.status === 'Em análise' && c.identidade ? c.identidade.codigo : null, motivo: (c.identidade && c.identidade.motivo) || null },
     contratoAceitoEm: c.contrato && c.contrato.aceitoEm,
     recusa: c.recusa ? { escolha: c.recusa.escolha || null, linkRestante: c.recusa.linkRestante || null, reembolsoFeito: !!c.recusa.reembolsoFeito } : null

@@ -5,6 +5,8 @@ import { db, adminAuth, SITE_URL } from './_firebaseAdmin.js';
 import { recalcularPedido } from './_pedido.js';
 import { criarLinkPagamento, verificarPagamento } from './_infinite.js';
 import { lerConfig } from './_cupons.js';
+import { asaasAtivo, pagamentosPorReferencia, STATUS_PAGO_ASAAS } from './_asaas.js';
+import { processarPagamentoAsaas } from './webhook-asaas.js';
 import { notificarTexto, notificarVenda } from './_notificar.js';
 import {
   arred, brl, ehAdmin, lerConfigCrediario, cpfValido, idade, calcularPlano, gerarVencimentos,
@@ -209,7 +211,7 @@ const ACOES = {
     }
     if (body.opcao === 'reembolso') {
       await ref.update({ 'recusa.escolha': 'reembolso', 'recusa.reembolsoPedidoEm': agora(), historico: [...(c.historico || []), { em: agora(), o: 'Cliente pediu a devolução da entrada' }] });
-      await notificarTexto(`💸 *Devolver entrada do crediário ${c.codigo}*\nCliente: ${c.cliente.nome} (${c.cliente.telefone})\nValor: ${brl(c.valores.entrada)}\nFaça o estorno no app da InfinitePay e marque "Reembolso feito" no painel.`, `Devolver entrada ${c.codigo}`);
+      await notificarTexto(`💸 *Devolver entrada do crediário ${c.codigo}*\nCliente: ${c.cliente.nome} (${c.cliente.telefone})\nValor: ${brl(c.valores.entrada)}\nFaça o estorno no app da Asaas e marque "Reembolso feito" no painel.`, `Devolver entrada ${c.codigo}`);
       return { ok: true };
     }
     throw erro(400, 'Opção inválida.');
@@ -219,8 +221,14 @@ const ACOES = {
   async 'confirmar-pagamento'({ uid, body }) {
     const order_nsu = String(body.order_nsu || ''), transaction_nsu = String(body.transaction_nsu || ''), slug = String(body.slug || '');
     const info = lerNsu(order_nsu);
-    if (!info || !transaction_nsu || !slug) throw erro(400, 'Dados de pagamento incompletos.');
+    if (!info) throw erro(400, 'Dados de pagamento incompletos.');
     await carregarDoCliente(info.id, uid);
+    if (asaasAtivo()) {
+      const pagos = (await pagamentosPorReferencia(order_nsu)).filter(p => STATUS_PAGO_ASAAS.includes(p.status));
+      if (!pagos.length) return { resultado: 'não confirmado' };
+      return { resultado: await processarPagamentoAsaas(pagos[0]) };
+    }
+    if (!transaction_nsu || !slug) return { resultado: 'não confirmado' };
     const conf = await verificarPagamento({ order_nsu, transaction_nsu, slug });
     if (!conf.success || !conf.paid) return { resultado: 'não confirmado' };
     const { pixDesconto } = await lerConfig();
@@ -258,7 +266,7 @@ const ACOES = {
   },
 
   // ===== ADMIN =====
-  // Entrada conferida no app da InfinitePay e marcada à mão (quando a confirmação automática não chega)
+  // Entrada conferida no app (Asaas ou InfinitePay) e marcada à mão (quando a confirmação automática não chega)
   async 'admin-entrada-manual'({ body }) {
     const { c } = await carregar(body.id);
     if (c.entrada && c.entrada.pago) throw erro(409, 'A entrada já está registrada como paga.');

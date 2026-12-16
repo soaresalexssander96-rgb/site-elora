@@ -3,6 +3,8 @@
 import { db, adminAuth, SITE_URL, INFINITE_TAG } from './_firebaseAdmin.js';
 import { validarCupom } from './_cupons.js';
 import { cotarFrete } from './_frete.js';
+import { asaasAtivo, criarCobrancaAsaas } from './_asaas.js';
+import { lerConfig } from './_cupons.js';
 
 const arred = (v) => Math.round(v * 100) / 100;
 
@@ -22,7 +24,7 @@ export default async function handler(req, res) {
     return res.status(401).json({ erro: 'Faça login novamente para finalizar a compra.' });
   }
 
-  const { pedidoId } = req.body || {};
+  const { pedidoId, forma, parcelas } = req.body || {};
   if (!pedidoId) return res.status(400).json({ erro: 'Pedido não informado.' });
 
   try {
@@ -81,7 +83,23 @@ export default async function handler(req, res) {
       'cliente.uf': uf, validadoServidor: true
     });
 
-    // 6. Link de pagamento
+    // 6a. Asaas: PIX (com o desconto da loja) ou cartão (parcelado sem juros, até o limite configurado)
+    if (asaasAtivo()) {
+      const cfg = await lerConfig();
+      let tipo = 'UNDEFINED', valor = valorTotal, nParc = 1;
+      if (forma === 'pix') { tipo = 'PIX'; valor = arred(valorTotal * (1 - Math.max(0, Math.min(Number(cfg.pixDesconto) || 0, 50)) / 100)); }
+      else if (forma === 'cartao') { tipo = 'CREDIT_CARD'; nParc = Math.min(Math.max(1, parseInt(parcelas) || 1), Math.max(1, cfg.parcelas)); }
+      const desc = itens.map(i => `${i.qtd}x ${i.marca} ${i.nome}`).join(', ') + (valorFrete - descontoFrete > 0 ? ` + frete ${opcao.nome}` : '') + (cupom ? ` (cupom ${cupom})` : '');
+      const cob = await criarCobrancaAsaas({
+        referencia: pedido.order_nsu, valor, descricao: `Elora Parfums ${pedido.order_nsu}: ${desc}`, forma: tipo, parcelas: nParc,
+        cliente: { nome: cliente.nome, cpf: cliente.cpf, email: cliente.email, telefone: cliente.telefone },
+        retorno: `/?pedido=${encodeURIComponent(pedido.order_nsu)}`
+      });
+      await pedidoRef.update({ linkPagamento: cob.url || null, gateway: 'asaas', asaasId: cob.id, formaEscolhida: forma || 'fatura', parcelasCartao: nParc, valorCobrado: valor });
+      return res.status(200).json({ url: cob.url, valorTotal: valor });
+    }
+
+    // 6. Link de pagamento (InfinitePay)
     let items;
     if (descontoCupom > 0) {
       // Com desconto: cada perfume vira uma linha (ex: "2x Lattafa Royal Amber") com o desconto já distribuído
@@ -145,6 +163,7 @@ export default async function handler(req, res) {
     return res.status(200).json({ url, valorTotal });
   } catch (error) {
     console.error(error);
+    if (error.erro) return res.status(error.status || 502).json({ erro: error.erro });
     return res.status(500).json({ erro: 'Erro ao preparar o pagamento. Tente novamente.' });
   }
 }

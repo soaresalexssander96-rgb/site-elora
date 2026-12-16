@@ -316,7 +316,7 @@ const { useState, useEffect, useRef, useContext } = React;
                             <ul className="space-y-3 text-slate-500 dark:text-slate-400">
                                 <li className="flex items-center gap-2 justify-center md:justify-start"><Icon name="credit-card" className="w-4 h-4 text-elora-gold" /> {cfg.parcelas > 1 ? `Cartão em até ${cfg.parcelas}x sem juros` : 'Cartão de crédito'}</li>
                                 <li className="flex items-center gap-2 justify-center md:justify-start"><Icon name="qr-code" className="w-4 h-4 text-elora-gold" /> PIX{cfg.pixDesconto > 0 ? ` com ${cfg.pixDesconto}% de desconto` : ''}</li>
-                                <li className="flex items-center gap-2 justify-center md:justify-start"><Icon name="shield-check" className="w-4 h-4 text-elora-gold" /> Pagamento seguro via InfinitePay</li>
+                                <li className="flex items-center gap-2 justify-center md:justify-start"><Icon name="shield-check" className="w-4 h-4 text-elora-gold" /> Pagamento seguro via Asaas</li>
                                 <li className="flex items-center gap-2 justify-center md:justify-start"><Icon name="truck" className="w-4 h-4 text-elora-gold" /> Envio para todo o Brasil</li>
                             </ul>
                         </div>
@@ -380,7 +380,7 @@ const { useState, useEffect, useRef, useContext } = React;
                             <ul className={li}>
                                 <li><strong>Cadastro:</strong> nome, e-mail, CPF e WhatsApp.</li>
                                 <li><strong>Compra:</strong> endereço de entrega, produtos e valores do pedido.</li>
-                                <li><strong>Pagamento:</strong> é feito no ambiente da InfinitePay. <strong>Nós não recebemos nem guardamos os dados do seu cartão.</strong></li>
+                                <li><strong>Pagamento:</strong> é feito no ambiente da Asaas, nossa plataforma de pagamento. <strong>Nós não recebemos nem guardamos os dados do seu cartão.</strong></li>
                                 <li><strong>Navegação:</strong> informações salvas no seu próprio navegador para o site funcionar (veja "Cookies" abaixo).</li>
                             </ul>
                         </Secao>
@@ -396,7 +396,7 @@ const { useState, useEffect, useRef, useContext } = React;
                         <Secao titulo="Com quem compartilhamos">
                             <p>Apenas com os serviços necessários para a loja funcionar:</p>
                             <ul className={li}>
-                                <li><strong>InfinitePay</strong>: processamento do pagamento.</li>
+                                <li><strong>Asaas</strong>: processamento do pagamento.</li>
                                 <li><strong>Google Firebase</strong>: armazenamento seguro da conta e dos pedidos.</li>
                                 <li><strong>Vercel</strong>: hospedagem do site.</li>
                                 <li><strong>Correios ou transportadora</strong>: entrega do pedido (nome e endereço).</li>
@@ -434,7 +434,7 @@ const { useState, useEffect, useRef, useContext } = React;
                             <p>Preços e disponibilidade podem mudar sem aviso. O valor que vale é o confirmado no momento do pagamento. Se um item ficar indisponível depois da compra, avisamos e devolvemos o valor integral.</p>
                         </Secao>
                         <Secao titulo="Pagamento">
-                            <p>Os pagamentos são processados pela InfinitePay, por PIX ou cartão de crédito{cfg.parcelas > 1 ? ` (em até ${cfg.parcelas}x sem juros)` : ''}. Descontos para pagamento via PIX, quando houver, são os indicados no site no momento da compra. O pedido é confirmado quando o pagamento é aprovado.</p>
+                            <p>Os pagamentos são processados pela Asaas, por PIX ou cartão de crédito{cfg.parcelas > 1 ? ` (em até ${cfg.parcelas}x sem juros)` : ''}. Descontos para pagamento via PIX, quando houver, são os indicados no site no momento da compra. O pedido é confirmado quando o pagamento é aprovado.</p>
                         </Secao>
                         <Secao titulo="Entrega">
                             <p>O frete e o prazo estimado são mostrados no checkout, a partir do seu CEP. O prazo começa a contar depois da confirmação do pagamento. Quando o pedido é enviado, o código de rastreio aparece em <em>Minha Conta</em>.</p>
@@ -1141,6 +1141,10 @@ const { useState, useEffect, useRef, useContext } = React;
             const cr = cfg.crediario || CREDIARIO_PADRAO;
             const mostraCrediario = crediarioVisivel(cfg);
             const [forma, setForma] = useState('agora');
+            const [gateway, setGateway] = useState('infinitepay');
+            const [parcCartao, setParcCartao] = useState(1);
+            const comAsaas = gateway === 'asaas';
+            useEffect(() => { if (comAsaas && forma === 'agora') setForma('pix'); if (!comAsaas && (forma === 'pix' || forma === 'cartao')) setForma('agora'); }, [comAsaas]);
             const [nParc, setNParc] = useState(cr.maxParcelas);
             const [cred, setCred] = useState({ nascimento: '', renda: '', autoriza: false, aceita: false });
             useEffect(() => { setNParc(n => Math.min(Math.max(1, n), cr.maxParcelas)); }, [cr.maxParcelas]);
@@ -1186,6 +1190,7 @@ const { useState, useEffect, useRef, useContext } = React;
                         return;
                     }
                     setFreteOpcoes(cot.opcoes.map(o => ({ id: o.id, tipo: o.nome, prazo: o.prazo, valor: o.valor })));
+                    if (cot.gateway) setGateway(cot.gateway);
                     setFreteValor(0); setFreteTipo(''); setFreteId('');
 
                 } catch (error) {
@@ -1286,7 +1291,7 @@ const { useState, useEffect, useRef, useContext } = React;
                     const resposta = await fetch('/api/checkout', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-                        body: JSON.stringify({ pedidoId })
+                        body: JSON.stringify({ pedidoId, forma: comAsaas ? forma : undefined, parcelas: comAsaas && forma === 'cartao' ? parcCartao : undefined })
                     });
                     const dados = await resposta.json().catch(() => ({}));
 
@@ -1355,23 +1360,45 @@ const { useState, useEffect, useRef, useContext } = React;
                                     </div>
                                 </div>
                             </div>
-                            {mostraCrediario && (() => {
+                            {(mostraCrediario || comAsaas) && (() => {
                                 const sim = simularCrediario(totalComFrete, cr, nParc);
                                 const abaixo = totalComFrete < cr.valorMinimo;
                                 const campoC = `w-full ${darkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-slate-50 border-slate-200'} border p-3 text-sm outline-none focus:border-elora-gold rounded-md`;
                                 return (
                                     <div className={`${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-100'} border p-6 sm:p-8 shadow-xl rounded-xl`}>
                                         <h3 className="text-xl font-serif mb-4 flex items-center gap-3"><Icon name="wallet" className="text-elora-gold w-5 h-5" /> Forma de Pagamento</h3>
-                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                            <label className={`flex items-start gap-3 p-4 border rounded-lg cursor-pointer transition-colors ${forma === 'agora' ? 'border-elora-gold bg-elora-gold/5' : 'border-slate-200 dark:border-slate-700'}`}>
-                                                <input type="radio" name="forma" checked={forma === 'agora'} onChange={() => setForma('agora')} className="mt-1 accent-elora-gold" />
-                                                <span><span className="block text-sm font-semibold">PIX ou cartão</span><span className="block text-xs text-slate-500 mt-0.5">Pagamento na hora pela InfinitePay</span></span>
-                                            </label>
-                                            <label className={`flex items-start gap-3 p-4 border rounded-lg transition-colors ${abaixo ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'} ${forma === 'crediario' ? 'border-elora-gold bg-elora-gold/5' : 'border-slate-200 dark:border-slate-700'}`}>
+                                        <div className={`grid grid-cols-1 gap-3 ${comAsaas && mostraCrediario ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`}>
+                                            {!comAsaas && (
+                                                <label className={`flex items-start gap-3 p-4 border rounded-lg cursor-pointer transition-colors ${forma === 'agora' ? 'border-elora-gold bg-elora-gold/5' : 'border-slate-200 dark:border-slate-700'}`}>
+                                                    <input type="radio" name="forma" checked={forma === 'agora'} onChange={() => setForma('agora')} className="mt-1 accent-elora-gold" />
+                                                    <span><span className="block text-sm font-semibold">PIX ou cartão</span><span className="block text-xs text-slate-500 mt-0.5">Pagamento na hora pela InfinitePay</span></span>
+                                                </label>
+                                            )}
+                                            {comAsaas && (
+                                                <label className={`flex items-start gap-3 p-4 border rounded-lg cursor-pointer transition-colors ${forma === 'pix' ? 'border-elora-gold bg-elora-gold/5' : 'border-slate-200 dark:border-slate-700'}`}>
+                                                    <input type="radio" name="forma" checked={forma === 'pix'} onChange={() => setForma('pix')} className="mt-1 accent-elora-gold" />
+                                                    <span><span className="block text-sm font-semibold">PIX</span><span className="block text-xs text-slate-500 mt-0.5">{cfg.pixDesconto > 0 ? `${brl(precoPix(totalComFrete, cfg))} (${cfg.pixDesconto}% off)` : 'Aprovação na hora'}</span></span>
+                                                </label>
+                                            )}
+                                            {comAsaas && (
+                                                <label className={`flex items-start gap-3 p-4 border rounded-lg cursor-pointer transition-colors ${forma === 'cartao' ? 'border-elora-gold bg-elora-gold/5' : 'border-slate-200 dark:border-slate-700'}`}>
+                                                    <input type="radio" name="forma" checked={forma === 'cartao'} onChange={() => setForma('cartao')} className="mt-1 accent-elora-gold" />
+                                                    <span><span className="block text-sm font-semibold">Cartão de crédito</span><span className="block text-xs text-slate-500 mt-0.5">{cfg.parcelas > 1 ? `Até ${cfg.parcelas}x sem juros` : 'À vista'}</span></span>
+                                                </label>
+                                            )}
+                                            {mostraCrediario && <label className={`flex items-start gap-3 p-4 border rounded-lg transition-colors ${abaixo ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'} ${forma === 'crediario' ? 'border-elora-gold bg-elora-gold/5' : 'border-slate-200 dark:border-slate-700'}`}>
                                                 <input type="radio" name="forma" disabled={abaixo} checked={forma === 'crediario'} onChange={() => setForma('crediario')} className="mt-1 accent-elora-gold" />
                                                 <span><span className="block text-sm font-semibold">Crediário Elora</span><span className="block text-xs text-slate-500 mt-0.5">{abaixo ? `Para compras a partir de ${brl(cr.valorMinimo)}` : `Entrada + até ${cr.maxParcelas}x sem juros`}</span></span>
-                                            </label>
+                                            </label>}
                                         </div>
+                                        {comAsaas && forma === 'cartao' && cfg.parcelas > 1 && (
+                                            <div className="mt-4 animate-fade-in">
+                                                <label className="block text-[10px] text-slate-400 uppercase tracking-widest mb-1 font-semibold">Parcelas</label>
+                                                <select value={parcCartao} onChange={e => setParcCartao(parseInt(e.target.value))} className={campoC}>
+                                                    {Array.from({ length: cfg.parcelas }, (_, i) => i + 1).map(k => <option key={k} value={k}>{k}x de {brl(totalComFrete / k)} sem juros</option>)}
+                                                </select>
+                                            </div>
+                                        )}
                                         {forma === 'crediario' && !abaixo && (
                                             <div className="mt-5 space-y-4 animate-fade-in">
                                                 {freteValor === 0 && <p className="text-xs text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/20 p-3 rounded-md">Calcule o frete acima: o crediário é feito sobre o total do pedido.</p>}
@@ -1408,7 +1435,7 @@ const { useState, useEffect, useRef, useContext } = React;
                                 );
                             })()}
                             <button type="submit" disabled={loading} className="w-full bg-elora-gold text-white py-4 text-xs sm:text-sm font-bold uppercase tracking-widest hover:bg-slate-900 transition-colors rounded-md shadow-xl shadow-elora-gold/20 flex items-center justify-center gap-3">
-                                {loading ? <Icon name="loader-2" className="w-5 h-5 animate-spin" /> : (forma === 'crediario' && mostraCrediario ? 'Confirmar e Pagar a Entrada' : 'Confirmar Endereço e Pagar via InfinitePay')}
+                                {loading ? <Icon name="loader-2" className="w-5 h-5 animate-spin" /> : (forma === 'crediario' && mostraCrediario ? 'Confirmar e Pagar a Entrada' : comAsaas ? (forma === 'pix' ? 'Confirmar e Pagar com PIX' : 'Confirmar e Pagar com Cartão') : 'Confirmar Endereço e Pagar via InfinitePay')}
                             </button>
                         </form>
                     </div>
@@ -1734,7 +1761,10 @@ const { useState, useEffect, useRef, useContext } = React;
                                     {c.status === 'Aguardando entrada' && (
                                         <div className="space-y-3">
                                             <p className="text-sm text-slate-600 dark:text-slate-300">Pague a entrada de <strong>{brl(c.valores.entrada)}</strong> para iniciar a análise. Sem pagamento em 24h, o pedido é cancelado.</p>
-                                            {c.linkEntrada && <a href={c.linkEntrada} className={`${btn} inline-block`}>Pagar entrada</a>}
+                                            <div className="flex flex-wrap gap-3">
+                                                {c.linkEntrada && <a href={c.linkEntrada} className={`${btn} inline-block`}>Pagar entrada</a>}
+                                                {c.entradaNsu && <button onClick={() => fazer('verif-' + c.id, async () => { const r = await chamarCrediario('confirmar-pagamento', { order_nsu: c.entradaNsu }); if (r.resultado === 'entrada' || r.resultado === 'já processado') await carregar(); else alert('Ainda não recebemos a confirmação do pagamento. Se você acabou de pagar, aguarde 1 ou 2 minutos e tente de novo.'); })} disabled={ocupado === 'verif-' + c.id} className={btn2}>{ocupado === 'verif-' + c.id ? 'Verificando...' : 'Já paguei'}</button>}
+                                            </div>
                                         </div>
                                     )}
                                     {c.status === 'Em análise' && ['pendente', 'reenviar'].includes(c.identidade.status) && (
@@ -2094,7 +2124,7 @@ const { useState, useEffect, useRef, useContext } = React;
                 <form onSubmit={salvar} className={`max-w-2xl ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-100'} border p-6 sm:p-8 rounded-xl shadow-xl space-y-6 animate-fade-in`}>
                     <h3 className="text-lg font-serif flex items-center gap-2"><Icon name="settings" className="w-5 h-5 text-elora-gold" /> Pagamento e Avisos</h3>
                     <div className="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300 text-xs p-3 rounded-md">
-                        ⚠️ Estes valores só mudam o que <strong>aparece no site</strong>. Ajuste também o desconto PIX e as parcelas sem juros no <strong>app da InfinitePay</strong>, para o cliente pagar exatamente o que viu.
+                        ⚠️ Estes valores só mudam o que <strong>aparece no site</strong>. Com a Asaas, o site já cobra o desconto PIX e as parcelas sem juros daqui. (Se ainda estiver na InfinitePay, ajuste também no app dela.)
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         <div><label className={rotulo}>Desconto no PIX (%)</label><input type="number" step="0.5" min="0" max="50" value={form.pixDesconto} onChange={e => setForm({ ...form, pixDesconto: e.target.value })} className={campo} /><p className="text-[10px] text-slate-400 mt-1">0 = sem desconto (some do site)</p></div>
@@ -2499,7 +2529,7 @@ const { useState, useEffect, useRef, useContext } = React;
                                                 <Check ok={ch.cpfValido}>CPF {ch.cpfValido ? 'válido' : 'inválido'}</Check>
                                                 <Check ok={ch.maiorDeIdade}>{ch.maiorDeIdade ? 'Maior de 18 anos' : 'Menor de idade ou data inválida'}</Check>
                                                 <Check ok={ch.entradaPaga && ch.valorEntradaOk} aviso={ch.entradaPaga && !ch.valorEntradaOk}>{!ch.entradaPaga ? 'Entrada ainda não paga' : ch.valorEntradaOk ? `Entrada paga (${brl(c.entrada.valorPago)} via ${c.entrada.metodo || '—'})` : `Entrada paga com valor abaixo do esperado (${brl(c.entrada.valorPago)})`}</Check>
-                                                {ch.entradaPaga && <Check aviso>Confira no app da InfinitePay se o pagador da entrada é {c.cliente.nome} (PIX de terceiros = sinal de fraude){c.entrada.comprovante && <> · <a href={c.entrada.comprovante} target="_blank" rel="noreferrer" className="text-elora-gold font-semibold">comprovante</a></>}</Check>}
+                                                {ch.entradaPaga && <Check aviso>Confira no app da Asaas se o pagador da entrada é {c.cliente.nome} (PIX de terceiros = sinal de fraude){c.entrada.comprovante && <> · <a href={c.entrada.comprovante} target="_blank" rel="noreferrer" className="text-elora-gold font-semibold">comprovante</a></>}</Check>}
                                                 <Check ok={c.identidade.status === 'aprovada'} aviso={c.identidade.status !== 'aprovada' && c.identidade.status !== 'reprovada'}>Identidade: {({ aprovada: 'fotos conferidas e aprovadas', reprovada: 'REPROVADA', enviada: 'fotos enviadas, aguardando sua conferência', reenviar: 'aguardando novas fotos do cliente', pendente: 'cliente ainda não enviou as fotos' })[c.identidade.status] || c.identidade.status}</Check>
                                                 <Check ok={!!c.credito || ch.recorrente} aviso={!c.credito && !ch.recorrente}>{c.credito ? `Crédito consultado: score ${c.credito.score ?? '—'}, ${c.credito.restricoes === 'sim' ? 'COM restrições' : 'sem restrições'}` : ch.recorrente ? 'Cliente recorrente sem atraso (pode pular a consulta)' : 'Consulta de crédito pendente'}</Check>
                                             </div>
@@ -2565,8 +2595,8 @@ const { useState, useEffect, useRef, useContext } = React;
                                         {(c.status === 'Aguardando entrada' || (c.status === 'Cancelado' && !(c.entrada && c.entrada.pago))) && (
                                             <div className={sec}>
                                                 <p className="text-sm">O site ainda não recebeu a confirmação da entrada de <strong>{brl(c.valores.entrada)}</strong>.</p>
-                                                <p className="text-xs text-slate-500 mt-1">Se o cliente pagou, confira no app da InfinitePay (código do pedido: <code>{c.entrada && c.entrada.order_nsu}</code>) e libere aqui.</p>
-                                                <button disabled={ocupado} onClick={() => { const v = prompt(`Confirmou no app da InfinitePay que a entrada foi paga? Digite o valor recebido:`, String(c.valores.entrada.toFixed(2))); if (v === null) return; agir('admin-entrada-manual', { valor: Number(String(v).replace(',', '.')) }, 'Entrada registrada. O cliente já pode enviar as fotos.'); }} className={`${b1} mt-3`}>Entrada recebida (conferi na InfinitePay)</button>
+                                                <p className="text-xs text-slate-500 mt-1">Se o cliente pagou, confira no app da Asaas (busque pela referência <code>{c.entrada && c.entrada.order_nsu}</code>) e libere aqui.</p>
+                                                <button disabled={ocupado} onClick={() => { const v = prompt(`Confirmou no app da Asaas que a entrada foi paga? Digite o valor recebido:`, String(c.valores.entrada.toFixed(2))); if (v === null) return; agir('admin-entrada-manual', { valor: Number(String(v).replace(',', '.')) }, 'Entrada registrada. O cliente já pode enviar as fotos.'); }} className={`${b1} mt-3`}>Entrada recebida (conferi no app)</button>
                                             </div>
                                         )}
 
@@ -2615,13 +2645,13 @@ const { useState, useEffect, useRef, useContext } = React;
                                             <div className={sec}>
                                                 <p className="text-sm">Recusado em {dataBR(c.recusa && c.recusa.em)}{c.recusa && c.recusa.motivoInterno ? ` · motivo: ${c.recusa.motivoInterno}` : ''}.</p>
                                                 <p className="text-sm text-slate-500 mt-1">{c.recusa && c.recusa.escolha === 'restante' ? 'Cliente escolheu pagar o restante (link gerado).' : c.recusa && c.recusa.escolha === 'reembolso' ? 'Cliente pediu a devolução da entrada.' : 'Aguardando o cliente escolher: pagar o restante ou receber a entrada de volta.'}</p>
-                                                {c.entrada && c.entrada.pago && <button disabled={ocupado} onClick={() => { if (confirm(`Confirma que JÁ devolveu ${brl(c.entrada.valorPago || c.valores.entrada)} ao cliente pelo app da InfinitePay?`)) agir('admin-reembolso', {}, 'Registrado. Pedido cancelado.'); }} className={`${b1} mt-3`}>Reembolso feito</button>}
+                                                {c.entrada && c.entrada.pago && <button disabled={ocupado} onClick={() => { if (confirm(`Confirma que JÁ devolveu ${brl(c.entrada.valorPago || c.valores.entrada)} ao cliente pelo app da Asaas?`)) agir('admin-reembolso', {}, 'Registrado. Pedido cancelado.'); }} className={`${b1} mt-3`}>Reembolso feito</button>}
                                             </div>
                                         )}
 
                                         {['Aguardando entrada', 'Em análise', 'Aprovado'].includes(c.status) && (
                                             <div className="mt-4">
-                                                <button disabled={ocupado} onClick={async () => { const motivo = prompt('Cancelar este crediário (ex.: suspeita de fraude). Motivo:', ''); if (motivo === null) return; const r = await agir('admin-cancelar', { motivo }); if (r && r.avisoEntrada) alert('Atenção: a entrada já foi paga. Devolva o valor ao cliente pelo app da InfinitePay.'); }} className="text-[11px] text-red-500 hover:underline">Cancelar crediário</button>
+                                                <button disabled={ocupado} onClick={async () => { const motivo = prompt('Cancelar este crediário (ex.: suspeita de fraude). Motivo:', ''); if (motivo === null) return; const r = await agir('admin-cancelar', { motivo }); if (r && r.avisoEntrada) alert('Atenção: a entrada já foi paga. Devolva o valor ao cliente pelo app da Asaas.'); }} className="text-[11px] text-red-500 hover:underline">Cancelar crediário</button>
                                             </div>
                                         )}
 
@@ -3073,7 +3103,7 @@ const { useState, useEffect, useRef, useContext } = React;
                     // Guarda os dados do pagamento para Minha Conta conferir com a InfinitePay
                     const tnsu = params.get('transaction_nsu') || params.get('transaction_id');
                     const slug = params.get('slug') || params.get('invoice_slug');
-                    if (nsu && tnsu && slug) { try { sessionStorage.setItem('elora_crd_confirmar', JSON.stringify({ order_nsu: nsu, transaction_nsu: tnsu, slug, receipt_url: params.get('receipt_url') || '' })); } catch (e) {} }
+                    if (nsu && nsu.startsWith('CRD-')) { try { sessionStorage.setItem('elora_crd_confirmar', JSON.stringify({ order_nsu: nsu, transaction_nsu: tnsu || '', slug: slug || '', receipt_url: params.get('receipt_url') || '' })); } catch (e) {} }
                     setDestacarCrediario(true);
                     setView('account');
                     window.history.replaceState({}, '', '/');
