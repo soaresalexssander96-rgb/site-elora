@@ -239,7 +239,7 @@ const ACOES = {
       identidade: { ...c.identidade, status: 'enviada', enviadoEm: agora(), tentativas, motivo: null },
       historico: [...(c.historico || []), { em: agora(), o: `Fotos de identidade enviadas (${tentativas}ª vez)` }]
     });
-    await notificarTexto(`📸 *Fotos para conferir* — crediário ${c.codigo}\nCliente: ${c.cliente.nome}\nCódigo que deve aparecer na selfie: *${c.identidade.codigo}*\n\nConfira no painel → Crediário (prometemos resposta em até 10 minutos).`, `Fotos para conferir ${c.codigo}`);
+    await notificarTexto(`📸 *Fotos para conferir* — crediário ${c.codigo}\nCliente: ${c.cliente.nome}\n\nConfira no painel → Crediário (prometemos resposta em até 10 minutos).`, `Fotos para conferir ${c.codigo}`);
     return { ok: true };
   },
 

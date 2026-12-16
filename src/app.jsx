@@ -1609,7 +1609,7 @@ const { useState, useEffect, useRef, useContext } = React;
             const itens = [
                 ['frente', 'Frente do documento', 'RG ou CNH, inteiro na foto, sem reflexo e sem dedo cobrindo.', 'environment'],
                 ['verso', 'Verso do documento', 'O outro lado do mesmo documento.', 'environment'],
-                ['selfie', 'Selfie segurando o documento', `Seu rosto + o documento ao lado + um papel escrito à mão: ELORA ${c.identidade.codigo || ''}.`, 'user']
+                ['selfie', 'Selfie segurando o documento', 'Seu rosto e o documento aberto ao lado, os dois bem visíveis.', 'user']
             ];
             const escolher = async (tipo, file) => {
                 if (!file) return;
@@ -1633,10 +1633,6 @@ const { useState, useEffect, useRef, useContext } = React;
                     ) : (
                         <p className="text-sm text-slate-600 dark:text-slate-300"><strong>Entrada recebida!</strong> Agora confirme que é você: envie 3 fotos. Conferimos em até 10 minutos (seg. a sáb., horário comercial).</p>
                     )}
-                    <div className="bg-elora-gold/10 border border-elora-gold/30 rounded-lg p-4 text-center">
-                        <p className="text-[10px] uppercase tracking-widest font-semibold text-slate-500">Escreva num papel e segure na selfie</p>
-                        <p className="font-serif text-3xl tracking-[0.2em] mt-1">ELORA {c.identidade.codigo}</p>
-                    </div>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                         {itens.map(([tipo, rotulo, dica, cam]) => (
                             <label key={tipo} className={`block border-2 border-dashed rounded-lg p-3 cursor-pointer transition-colors ${fotos[tipo] ? 'border-emerald-400' : 'border-slate-300 dark:border-slate-600 hover:border-elora-gold'}`}>
@@ -2504,7 +2500,7 @@ const { useState, useEffect, useRef, useContext } = React;
                                             <>
                                                 <div className={sec}>
                                                     <p className={rot}>1. Identidade (fotos)</p>
-                                                    {['pendente', 'reenviar'].includes(c.identidade.status) && <p className="text-sm text-slate-500">{c.identidade.status === 'reenviar' ? `Novas fotos pedidas: ${c.identidade.motivo}. ` : ''}Aguardando o cliente enviar as fotos. Código da selfie: <strong>ELORA {c.identidade.codigo}</strong>.</p>}
+                                                    {['pendente', 'reenviar'].includes(c.identidade.status) && <p className="text-sm text-slate-500">{c.identidade.status === 'reenviar' ? `Novas fotos pedidas: ${c.identidade.motivo}. ` : ''}Aguardando o cliente enviar as fotos. </p>}
                                                     {['enviada', 'aprovada', 'reprovada'].includes(c.identidade.status) && (
                                                         !fotos[c.id] ? (
                                                             <button disabled={ocupado} onClick={async () => { setOcupado(true); try { const d = await chamarCrediario('admin-fotos', { id: c.id }); setFotos(f => ({ ...f, [c.id]: d })); } catch (e) { alert(e.message); } setOcupado(false); }} className={b1}>Ver as fotos</button>
@@ -2517,7 +2513,7 @@ const { useState, useEffect, useRef, useContext } = React;
                                                                 </div>
                                                                 <div className="text-xs text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/50 rounded-md p-3 space-y-1">
                                                                     <p><strong>Confira antes de aprovar:</strong></p>
-                                                                    <p>• Na selfie aparece o papel escrito à mão <strong>ELORA {fotos[c.id].codigo}</strong> (sem o código certo = reprovar ou pedir de novo).</p>
+                                                                    <p>• Na selfie, a pessoa segura o mesmo documento das outras fotos.</p>
                                                                     <p>• O rosto da selfie é o mesmo da foto do documento.</p>
                                                                     <p>• Nome e CPF do documento: <strong>{c.cliente.nome}</strong> · {c.cpf.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, '$1.$2.$3-$4')}.</p>
                                                                     <p>• Não é foto de tela: procure listras/moiré, brilho de monitor, bordas de celular ou cantos cortados.</p>
@@ -2530,7 +2526,7 @@ const { useState, useEffect, useRef, useContext } = React;
                                                             <input value={idObs} onChange={e => setIdObs(e.target.value)} className={campo} placeholder="Observação ou o que o cliente deve corrigir" />
                                                             <div className="flex flex-wrap gap-2">
                                                                 <button disabled={ocupado || !fotos[c.id]} onClick={() => agir('admin-atualizar', { identidade: { status: 'aprovada', obs: idObs } })} className={b1}>Aprovar identidade</button>
-                                                                <button disabled={ocupado} onClick={() => { if (!idObs.trim()) return alert('Escreva no campo acima o que o cliente deve corrigir (ex.: código não aparece na selfie).'); agir('admin-atualizar', { identidade: { status: 'reenviar', obs: idObs.trim() } }).then(r => { if (r) window.open(wa(c.cliente.telefone, `Olá, ${c.cliente.nome.split(' ')[0]}! Precisamos de novas fotos para o seu Crediário Elora ${c.codigo}: ${idObs.trim()}. É só enviar de novo em Minha Conta: ${site}`), '_blank'); }); }} className={b2}>Pedir novas fotos</button>
+                                                                <button disabled={ocupado} onClick={() => { if (!idObs.trim()) return alert('Escreva no campo acima o que o cliente deve corrigir (ex.: documento cortado na selfie).'); agir('admin-atualizar', { identidade: { status: 'reenviar', obs: idObs.trim() } }).then(r => { if (r) window.open(wa(c.cliente.telefone, `Olá, ${c.cliente.nome.split(' ')[0]}! Precisamos de novas fotos para o seu Crediário Elora ${c.codigo}: ${idObs.trim()}. É só enviar de novo em Minha Conta: ${site}`), '_blank'); }); }} className={b2}>Pedir novas fotos</button>
                                                                 <button disabled={ocupado} onClick={() => { if (confirm('Reprovar a identidade? Use quando houver sinal de fraude.')) agir('admin-atualizar', { identidade: { status: 'reprovada', obs: idObs } }); }} className={bR}>Reprovar</button>
                                                             </div>
                                                         </div>
