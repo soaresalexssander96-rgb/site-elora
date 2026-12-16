@@ -1,0 +1,230 @@
+// Regras do Crediário Elora (venda a prazo da própria loja).
+// Os dados ficam na coleção "crediarios", acessada só pelo servidor (Admin SDK).
+import crypto from 'node:crypto';
+import { db } from './_firebaseAdmin.js';
+
+export const arred = (v) => Math.round((Number(v) || 0) * 100) / 100;
+export const brl = (v) => 'R$ ' + (Number(v) || 0).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+
+// Mesma lista do site. Pode ser trocada pela variável ADMIN_UIDS (separada por vírgula).
+const ADMINS = (process.env.ADMIN_UIDS || 'VDHlilV28AZEcyhCHvw76IR4PmQ2').split(',').map(s => s.trim()).filter(Boolean);
+export const ehAdmin = (uid) => ADMINS.includes(uid);
+
+export const PADRAO = { ativo: false, entradaPct: 30, maxParcelas: 3, valorMinimo: 300, vendedor: 'Elora Parfums' };
+
+export async function lerConfigCrediario() {
+  try {
+    const s = await db.collection('config').doc('loja').get();
+    const c = (s.exists && s.data().crediario) || {};
+    return {
+      ativo: c.ativo === true,
+      entradaPct: Math.min(90, Math.max(10, Number(c.entradaPct ?? PADRAO.entradaPct) || PADRAO.entradaPct)),
+      maxParcelas: Math.min(12, Math.max(1, parseInt(c.maxParcelas ?? PADRAO.maxParcelas) || PADRAO.maxParcelas)),
+      valorMinimo: Math.max(0, Number(c.valorMinimo ?? PADRAO.valorMinimo) || 0),
+      vendedor: String(c.vendedor || PADRAO.vendedor).slice(0, 200)
+    };
+  } catch (e) { return { ...PADRAO }; }
+}
+
+export function cpfValido(cpfBruto) {
+  const c = String(cpfBruto || '').replace(/\D/g, '');
+  if (c.length !== 11 || /^(\d)\1{10}$/.test(c)) return false;
+  const dig = (n) => { let s = 0; for (let i = 0; i < n; i++) s += Number(c[i]) * (n + 1 - i); const r = (s * 10) % 11; return r === 10 ? 0 : r; };
+  return dig(9) === Number(c[9]) && dig(10) === Number(c[10]);
+}
+
+export function idade(nascimentoISO) {
+  const n = new Date(`${nascimentoISO}T12:00:00-03:00`);
+  if (isNaN(n)) return null;
+  const h = new Date();
+  let a = h.getFullYear() - n.getFullYear();
+  if (h.getMonth() < n.getMonth() || (h.getMonth() === n.getMonth() && h.getDate() < n.getDate())) a--;
+  return a;
+}
+
+// Entrada e parcelas. Centavos que sobram vão para a última parcela.
+export function calcularPlano(total, entradaPct, n) {
+  const entrada = arred(total * entradaPct / 100);
+  const restante = arred(total - entrada);
+  const base = Math.floor((restante / n) * 100) / 100;
+  const valores = Array.from({ length: n }, (_, i) => i < n - 1 ? base : arred(restante - base * (n - 1)));
+  return { entrada, restante, valores };
+}
+
+// Vencimentos mensais: o primeiro ~30 dias depois da aprovação, sempre num dia até 28.
+export function gerarVencimentos(n, base = new Date()) {
+  const b = new Date(base.getTime() - 3 * 3600 * 1000); // horário de Brasília
+  const primeiro = new Date(Date.UTC(b.getUTCFullYear(), b.getUTCMonth(), b.getUTCDate() + 30));
+  const dia = Math.min(28, primeiro.getUTCDate());
+  return Array.from({ length: n }, (_, i) => {
+    const d = new Date(Date.UTC(primeiro.getUTCFullYear(), primeiro.getUTCMonth() + i, dia));
+    return d.toISOString().slice(0, 10);
+  });
+}
+
+const hojeISO = () => new Date(Date.now() - 3 * 3600 * 1000).toISOString().slice(0, 10);
+export const diasAtraso = (vencimento) => Math.max(0, Math.floor((new Date(`${hojeISO()}T00:00:00Z`) - new Date(`${vencimento}T00:00:00Z`)) / 86400000));
+
+// Valor a pagar hoje: parcela + multa de 2% + juros de mora de 1% ao mês (pro rata), se atrasada.
+export function valorAtualizado(parcela) {
+  const atraso = diasAtraso(parcela.vencimento);
+  if (!atraso) return { valor: arred(parcela.valor), multa: 0, juros: 0, atraso: 0 };
+  const multa = arred(parcela.valor * 0.02);
+  const juros = arred(parcela.valor * 0.01 * atraso / 30);
+  return { valor: arred(parcela.valor + multa + juros), multa, juros, atraso };
+}
+
+const fmtData = (iso) => iso ? iso.slice(0, 10).split('-').reverse().join('/') : '';
+
+// Texto do contrato. O hash SHA-256 dele fica guardado junto com o aceite.
+export function textoContrato(c, cfg) {
+  const cli = c.cliente || {};
+  const end = [cli.rua, cli.numero, cli.complemento, cli.bairro, cli.cidade && `${cli.cidade}/${cli.uf}`, cli.cep && `CEP ${cli.cep}`].filter(Boolean).join(', ');
+  const itens = (c.itens || []).map(i => `- ${i.qtd}x ${i.marca ? i.marca + ' ' : ''}${i.nome}: ${brl(i.preco * i.qtd)}`).join('\n');
+  const parcelas = (c.parcelas || []).map(p => `- ${p.n}ª parcela: ${brl(p.valor)}, vencimento ${fmtData(p.vencimento)}`).join('\n');
+  return [
+    `CONTRATO DE COMPRA E VENDA A PRAZO — CREDIÁRIO ELORA Nº ${c.codigo}`,
+    ``,
+    `VENDEDOR: ${cfg.vendedor}.`,
+    `COMPRADOR: ${cli.nome}, CPF ${String(cli.cpf || "").replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, "$1.$2.$3-$4")}, nascido(a) em ${fmtData(c.cadastro && c.cadastro.nascimento)}, e-mail ${cli.email}, WhatsApp ${cli.telefone}, residente em ${end}.`,
+    ``,
+    `1. OBJETO. O VENDEDOR vende ao COMPRADOR os produtos abaixo, entregues no endereço acima:`,
+    itens,
+    `Frete: ${brl(c.valores.frete)}. Descontos: ${brl(c.valores.descontos)}.`,
+    ``,
+    `2. PREÇO. Preço total à vista: ${brl(c.valores.total)}. Entrada já paga: ${brl(c.valores.entrada)}. Saldo de ${brl(c.valores.restante)} em ${c.valores.nParcelas} parcela(s) mensal(is), sem juros:`,
+    parcelas,
+    `Total a prazo: ${brl(c.valores.total)}. Taxa de juros: 0% ao mês e 0% ao ano. Custo efetivo total (CET): 0%.`,
+    ``,
+    `3. PAGAMENTO. Cada parcela é paga por PIX ou cartão pelo link disponível em "Minha Conta" no site, até a data de vencimento. O COMPRADOR recebe lembretes pelo WhatsApp.`,
+    ``,
+    `4. ATRASO. Parcela paga depois do vencimento terá multa de 2% (dois por cento) sobre o valor da parcela e juros de mora de 1% (um por cento) ao mês, proporcionais aos dias de atraso.`,
+    ``,
+    `5. QUITAÇÃO ANTECIPADA. O COMPRADOR pode antecipar uma ou todas as parcelas a qualquer momento, sem nenhum custo adicional.`,
+    ``,
+    `6. INADIMPLÊNCIA. Havendo parcela vencida e não paga, o VENDEDOR poderá, após aviso prévio ao COMPRADOR, incluir o débito em cadastros de proteção ao crédito (como Serasa e SPC), nos termos do art. 43 do Código de Defesa do Consumidor. Paga a dívida, o registro será retirado em até 5 (cinco) dias úteis.`,
+    ``,
+    `7. ARREPENDIMENTO E TROCAS. O COMPRADOR pode desistir da compra em até 7 (sete) dias corridos a partir do recebimento (art. 49 do CDC), devolvendo o produto lacrado; nesse caso, a entrada e as parcelas pagas são devolvidas e as parcelas futuras canceladas. Valem também a Política de Trocas e os Termos de Uso do site.`,
+    ``,
+    `8. DADOS. Os dados do COMPRADOR, inclusive o resultado da consulta de crédito e da confirmação de identidade, são tratados conforme a Política de Privacidade do site, para análise de crédito, prevenção a fraudes e cobrança.`,
+    ``,
+    `9. ACEITE ELETRÔNICO. O COMPRADOR declara ter lido este contrato e o aceita eletronicamente em "Minha Conta", ficando registrados data, hora, IP, navegador e o código de integridade (hash) deste texto. O aceite tem a mesma validade de uma assinatura.`,
+    ``,
+    `Emitido em ${fmtData(new Date(Date.now() - 3 * 3600 * 1000).toISOString())}.`
+  ].join('\n');
+}
+
+export const hashTexto = (t) => crypto.createHash('sha256').update(t, 'utf8').digest('hex');
+
+// Códigos de pagamento do crediário (o webhook usa o prefixo para saber o que foi pago)
+export const nsuEntrada = (id) => `CRD-${id}-E-${Date.now().toString(36)}`;
+export const nsuParcela = (id, n) => `CRD-${id}-P${n}-${Date.now().toString(36)}`;
+export const nsuRestante = (id) => `CRD-${id}-R-${Date.now().toString(36)}`;
+export function lerNsu(nsu) {
+  const m = String(nsu || '').match(/^CRD-([A-Za-z0-9]+)-(E|R|P(\d+))-/);
+  if (!m) return null;
+  return { id: m[1], tipo: m[2][0], n: m[3] ? parseInt(m[3]) : null };
+}
+
+// Concretiza a venda do pedido (crediário aprovado e aceito, ou restante pago): baixa estoque,
+// conta a venda, soma uso do cupom e marca o pedido como Pago. Faz isso uma vez só.
+export async function efetivarVenda(pedidoId, pagamento) {
+  const pedidoRef = db.collection('pedidos').doc(String(pedidoId));
+  let pedidoFinal = null;
+  await db.runTransaction(async (t) => {
+    const snap = await t.get(pedidoRef);
+    if (!snap.exists) return;
+    const pedido = snap.data();
+    if (pedido.status === 'Pago' || (pedido.pagamento && pedido.pagamento.efetivado)) return;
+    const itens = pedido.itens || [];
+    const refs = itens.map(i => db.collection('perfumes').doc(String(i.id)));
+    const perfumes = refs.length ? await t.getAll(...refs) : [];
+    const cupomRef = pedido.cupom ? db.collection('cupons').doc(String(pedido.cupom)) : null;
+    const cupomSnap = cupomRef ? await t.get(cupomRef) : null;
+    perfumes.forEach((p, i) => {
+      if (!p.exists) return;
+      const d = p.data();
+      const qtd = parseInt(itens[i].qtd) || 1;
+      const m = { vendidos: (parseInt(d.vendidos) || 0) + qtd };
+      if (d.estoque !== undefined && d.estoque !== null && d.estoque !== '') m.estoque = Math.max(0, (parseInt(d.estoque) || 0) - qtd);
+      t.update(p.ref, m);
+    });
+    if (cupomSnap && cupomSnap.exists) t.update(cupomRef, { usos: (parseInt(cupomSnap.data().usos) || 0) + 1 });
+    const pag = { ...pagamento, efetivado: true, pagoEm: new Date().toISOString() };
+    t.update(pedidoRef, { status: 'Pago', pagamento: pag });
+    pedidoFinal = { ...pedido, pagamento: pag };
+  });
+  return pedidoFinal;
+}
+
+// O que o cliente pode ver do próprio crediário (sem anotações internas da loja)
+export function paraCliente(id, c) {
+  return {
+    id, codigo: c.codigo, status: c.status, criadoEm: c.criadoEm, pedidoNsu: c.pedidoNsu,
+    itens: c.itens, valores: c.valores, parcelas: (c.parcelas || []).map(p => ({ ...p, atualizado: p.status === 'paga' ? null : valorAtualizado(p) })),
+    linkEntrada: c.status === 'Aguardando entrada' ? (c.entrada && c.entrada.link) : null,
+    identidade: { status: (c.identidade && c.identidade.status) || 'pendente' },
+    contratoAceitoEm: c.contrato && c.contrato.aceitoEm,
+    recusa: c.recusa ? { escolha: c.recusa.escolha || null, linkRestante: c.recusa.linkRestante || null, reembolsoFeito: !!c.recusa.reembolsoFeito } : null
+  };
+}
+
+// ===== Pagamentos do crediário confirmados pelo webhook da InfinitePay =====
+export async function registrarPagamentoCrediario(info, { order_nsu, transaction_nsu, conf, body, pixDesconto }) {
+  const { notificarTexto, notificarVenda } = await import('./_notificar.js');
+  const ref = db.collection('crediarios').doc(info.id);
+  const pagoCents = Number(conf.paid_amount || conf.amount || body.paid_amount || 0);
+  const fator = 1 - Math.max(0, Math.min(Number(pixDesconto) || 0, 50)) / 100;
+  const dadosPag = {
+    transaction_nsu, metodo: conf.capture_method || body.capture_method || '',
+    parcelasCartao: conf.installments || body.installments || 1,
+    valorPago: pagoCents / 100, comprovante: body.receipt_url || '', pagoEm: new Date().toISOString()
+  };
+  let resultado = 'ignorado', c = null, extra = {};
+  await db.runTransaction(async (t) => {
+    const snap = await t.get(ref);
+    if (!snap.exists) { resultado = 'crediário não encontrado'; return; }
+    c = snap.data();
+    const hist = [...(c.historico || [])];
+    if (info.tipo === 'E') {
+      if (c.entrada && c.entrada.pago) { resultado = 'já processado'; return; }
+      const esperado = Math.round((c.valores.entrada || 0) * 100);
+      const entrada = { ...c.entrada, ...dadosPag, pago: true, valorAbaixo: esperado > 0 && pagoCents < Math.floor(esperado * fator) - 1 };
+      hist.push({ em: dadosPag.pagoEm, o: `Entrada paga (${brl(dadosPag.valorPago)})` });
+      t.update(ref, { entrada, status: 'Em análise', historico: hist });
+      const pedRef = db.collection('pedidos').doc(c.pedidoId);
+      const ped = await t.get(pedRef);
+      if (ped.exists && ['Aguardando Pagamento', 'Cancelado'].includes(ped.data().status)) t.update(pedRef, { status: 'Crediário em análise' });
+      resultado = 'entrada';
+    } else if (info.tipo === 'P') {
+      const idx = (c.parcelas || []).findIndex(p => p.n === info.n);
+      if (idx < 0) { resultado = 'parcela não encontrada'; return; }
+      const p = c.parcelas[idx];
+      if (p.status === 'paga') { resultado = 'já processado'; return; }
+      const atraso = p.vencimento ? diasAtraso(p.vencimento) : 0;
+      const nova = { ...p, ...dadosPag, status: 'paga', pagaEm: dadosPag.pagoEm, pagaComAtraso: atraso > 0 };
+      const parcelas = c.parcelas.map((x, i) => i === idx ? nova : x);
+      const quitado = parcelas.every(x => x.status === 'paga');
+      hist.push({ em: dadosPag.pagoEm, o: `${p.n}ª parcela paga (${brl(dadosPag.valorPago)})` });
+      t.update(ref, { parcelas, historico: hist, ...(quitado ? { status: 'Quitado', quitadoEm: dadosPag.pagoEm } : {}) });
+      extra = { n: p.n, quitado, negativada: !!(p.negativacao && p.negativacao.enviadoEm && !p.negativacao.baixaEm) };
+      resultado = 'parcela';
+    } else if (info.tipo === 'R') {
+      if (c.recusa && c.recusa.restantePago) { resultado = 'já processado'; return; }
+      hist.push({ em: dadosPag.pagoEm, o: `Restante pago (${brl(dadosPag.valorPago)})` });
+      t.update(ref, { status: 'Convertido', 'recusa.restantePago': dadosPag, historico: hist });
+      resultado = 'restante';
+    }
+  });
+
+  if (resultado === 'entrada') {
+    await notificarTexto(`🧾 *Crediário ${c.codigo} para analisar*\nEntrada paga: ${brl(dadosPag.valorPago)}\nCliente: ${c.cliente.nome}\nWhatsApp: ${c.cliente.telefone}\n\n1) Chame para confirmar a identidade por vídeo\n2) Consulte o CPF\n3) Decida no painel → Crediário`, `Crediário ${c.codigo} para analisar`);
+  } else if (resultado === 'parcela') {
+    const aviso = extra.negativada ? `\n\n⚠️ Esta parcela estava NEGATIVADA. Dê baixa no Serasa em até 5 dias úteis e marque no painel.` : '';
+    await notificarTexto(`✅ *Parcela paga* — crediário ${c.codigo}\n${extra.n}ª parcela: ${brl(dadosPag.valorPago)}\nCliente: ${c.cliente.nome}${extra.quitado ? '\n🎉 Crediário quitado!' : ''}${aviso}`, `Parcela paga ${c.codigo}`);
+  } else if (resultado === 'restante') {
+    const ped = await efetivarVenda(c.pedidoId, { metodo: 'entrada + restante', crediarioId: info.id, valorPago: c.valores.total });
+    if (ped) await notificarVenda(ped, { metodo: 'Entrada + restante', parcelas: dadosPag.parcelasCartao, valorPago: c.valores.total }).catch(() => {});
+  }
+  return resultado;
+}

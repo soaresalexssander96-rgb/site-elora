@@ -32,7 +32,11 @@ async function comTempo(promessa, ms = 5000) {
 }
 
 export async function notificarVenda(pedido, pagamento) {
-  const texto = montarMensagem(pedido, pagamento);
+  return notificarTexto(montarMensagem(pedido, pagamento), `Nova venda: ${pedido.order_nsu} — R$ ${brl(pedido.valorTotal)}`);
+}
+
+// Aviso livre (usado pelo crediário). Nunca lança erro.
+export async function notificarTexto(texto, assunto = 'Aviso da loja') {
   const tarefas = [];
 
   if (process.env.CALLMEBOT_PHONE && process.env.CALLMEBOT_APIKEY) {
@@ -47,7 +51,7 @@ export async function notificarVenda(pedido, pagamento) {
       body: JSON.stringify({
         from: process.env.EMAIL_REMETENTE || 'Elora Parfums <onboarding@resend.dev>',
         to: [process.env.EMAIL_AVISO],
-        subject: `Nova venda: ${pedido.order_nsu} — R$ ${brl(pedido.valorTotal)}`,
+        subject: assunto,
         text: texto.replace(/\*/g, '')
       })
     })).catch(e => console.error('Falha no aviso por e-mail', e)));
