@@ -1,5 +1,6 @@
 // Links de pagamento da InfinitePay (usado pelo crediário: entrada, parcelas e restante).
 import { SITE_URL, INFINITE_TAG } from './_firebaseAdmin.js';
+import { asaasAtivo, criarCobrancaAsaas } from './_asaas.js';
 
 // Confirma com a InfinitePay que um pagamento é real. Retorna a resposta do payment_check.
 export async function verificarPagamento({ order_nsu, transaction_nsu, slug }) {
@@ -15,6 +16,12 @@ const cents = (v) => Math.round((Number(v) || 0) * 100);
 
 // itens: [{ descricao, valor }] em reais. Retorna a URL do link.
 export async function criarLinkPagamento({ order_nsu, itens, cliente = {}, redirect = '/?crediario=1' }) {
+  if (asaasAtivo()) {
+    const valor = Math.round(itens.reduce((s, i) => s + (Number(i.valor) || 0), 0) * 100) / 100;
+    const sep = redirect.includes('?') ? '&' : '?';
+    const r = await criarCobrancaAsaas({ referencia: order_nsu, valor, descricao: itens.map(i => i.descricao).join(' | '), forma: 'UNDEFINED', cliente, retorno: `${redirect}${sep}order_nsu=${encodeURIComponent(order_nsu)}` });
+    return r.url;
+  }
   const payload = {
     handle: INFINITE_TAG,
     order_nsu,
