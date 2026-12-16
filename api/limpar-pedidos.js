@@ -46,7 +46,12 @@ export default async function handler(req, res) {
     }
     if (lembretes.length) await notificarTexto(`📅 *Crediário hoje*\n${lembretes.slice(0, 25).join('\n')}\n\nCobre pelo painel → Crediário (botão WhatsApp).`, 'Crediário: parcelas de hoje');
 
-    return res.status(200).json({ ok: true, cancelados, crediariosCancelados, lembretes: lembretes.length });
+    // Apaga fotos de documento/selfie 90 dias depois da análise (LGPD: guardar só o necessário)
+    let fotosApagadas = 0;
+    const velhas = await db.collection('crediario_fotos').where('apagarApos', '<', new Date().toISOString()).get();
+    for (const d of velhas.docs) { await d.ref.delete(); fotosApagadas++; }
+
+    return res.status(200).json({ ok: true, cancelados, crediariosCancelados, lembretes: lembretes.length, fotosApagadas });
   } catch (e) {
     console.error(e);
     return res.status(500).json({ erro: 'falha ao limpar pedidos' });

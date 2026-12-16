@@ -75,6 +75,30 @@ const { useState, useEffect, useRef, useContext } = React;
             'Convertido': 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400',
             'Cancelado': 'bg-slate-200 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
         };
+        // Foto do celular → JPEG em texto (data URL), reduzida para caber no banco (até ~900 KB)
+        const fotoParaDataUrl = (file) => new Promise((resolve, reject) => {
+            const leitor = new FileReader();
+            leitor.onerror = () => reject(new Error('Não foi possível ler a foto.'));
+            leitor.onload = (ev) => {
+                const img = new Image();
+                img.onerror = () => reject(new Error('Arquivo de imagem inválido.'));
+                img.onload = () => {
+                    let lado = 1600, qualidade = 0.82, url = '';
+                    for (let i = 0; i < 6; i++) {
+                        const k = Math.min(1, lado / Math.max(img.width, img.height));
+                        const cv = document.createElement('canvas');
+                        cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
+                        cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+                        url = cv.toDataURL('image/jpeg', qualidade);
+                        if (url.length < 900000) return resolve(url);
+                        lado *= 0.8; qualidade = Math.max(0.6, qualidade - 0.06);
+                    }
+                    resolve(url);
+                };
+                img.src = ev.target.result;
+            };
+            leitor.readAsDataURL(file);
+        });
         const dataBR = (iso) => iso ? String(iso).slice(0, 10).split('-').reverse().join('/') : '—';
 
         const getFb = () => new Promise((resolve) => {
@@ -380,7 +404,7 @@ const { useState, useEffect, useRef, useContext } = React;
                             </ul>
                         </Secao>
                         {mostraCred && <Secao titulo="Crediário Elora (compra a prazo)">
-                            <p>Se você escolher o Crediário Elora, também tratamos sua <strong>data de nascimento e faixa de renda</strong>, consultamos seu CPF em <strong>birôs de crédito</strong> (como Serasa e SPC) com a sua autorização e confirmamos sua identidade numa <strong>chamada de vídeo</strong>, para analisar o crédito e evitar fraudes em seu nome (LGPD, art. 7º, X, e art. 11, II, "g"). Guardamos apenas o resultado da análise (aprovado ou não, score e se havia restrições), nunca o relatório completo nem imagens do seu documento ou do seu rosto. Em caso de parcela vencida e não paga, o débito pode ser informado a cadastros de proteção ao crédito, sempre com aviso prévio.</p>
+                            <p>Se você escolher o Crediário Elora, também tratamos sua <strong>data de nascimento e faixa de renda</strong>, consultamos seu CPF em <strong>birôs de crédito</strong> (como Serasa e SPC) com a sua autorização e confirmamos sua identidade pelas <strong>fotos do seu documento e uma selfie</strong> que você envia, para analisar o crédito e evitar fraudes em seu nome (LGPD, art. 7º, X, e art. 11, II, "g"). As fotos ficam em área restrita, vistas só pela equipe da loja, e são <strong>apagadas 90 dias depois da análise</strong>. Da consulta de crédito guardamos só o resultado (aprovado ou não, score e se havia restrições), nunca o relatório completo. Em caso de parcela vencida e não paga, o débito pode ser informado a cadastros de proteção ao crédito, sempre com aviso prévio.</p>
                         </Secao>}
                         <Secao titulo="Cookies e armazenamento local">
                             <p>Usamos apenas o armazenamento <strong>essencial</strong> do navegador, para manter você conectado e lembrar sua sacola, seus favoritos e sua preferência de tema claro/escuro.</p>
@@ -1373,7 +1397,7 @@ const { useState, useEffect, useRef, useContext } = React;
                                                     </div>
                                                 </div>
                                                 <div className="text-xs text-slate-500 bg-slate-50 dark:bg-slate-800/50 rounded-md p-3 leading-relaxed space-y-1">
-                                                    <p><strong className="text-slate-700 dark:text-slate-200">Como funciona:</strong> 1) você paga a entrada; 2) confirmamos sua identidade numa chamada de vídeo rápida pelo WhatsApp ({user.telefone || 'seu número do cadastro'}); 3) analisamos seu crédito em até 1 dia útil; 4) aprovado, você aceita o contrato e o perfume é enviado.</p>
+                                                    <p><strong className="text-slate-700 dark:text-slate-200">Como funciona:</strong> 1) você paga a entrada; 2) envia pelo site 3 fotos: frente e verso do documento (RG ou CNH) e uma selfie segurando o documento; 3) conferimos as fotos em até 10 minutos e analisamos seu crédito; 4) aprovado, você aceita o contrato e o perfume é enviado.</p>
                                                     <p>Use seus próprios dados: o CPF e o endereço precisam ser seus. Se não for aprovado, você termina no cartão ou no PIX com a entrada abatida, ou recebe a entrada de volta.</p>
                                                 </div>
                                                 <label className="flex gap-3 text-xs leading-relaxed cursor-pointer"><input type="checkbox" checked={cred.autoriza} onChange={e => setCred({ ...cred, autoriza: e.target.checked })} className="mt-0.5 w-4 h-4 accent-elora-gold shrink-0" /><span>Autorizo a Elora Parfums a consultar meu CPF em birôs de crédito (como Serasa e SPC) e a confirmar minha identidade para analisar este pedido.</span></label>
@@ -1578,6 +1602,59 @@ const { useState, useEffect, useRef, useContext } = React;
             );
         }
 
+        // ===== Envio das fotos de identidade (documento + selfie com código) =====
+        function EnvioIdentidade({ c, onEnviado, darkMode }) {
+            const [fotos, setFotos] = useState({ frente: null, verso: null, selfie: null });
+            const [enviando, setEnviando] = useState('');
+            const itens = [
+                ['frente', 'Frente do documento', 'RG ou CNH, inteiro na foto, sem reflexo e sem dedo cobrindo.', 'environment'],
+                ['verso', 'Verso do documento', 'O outro lado do mesmo documento.', 'environment'],
+                ['selfie', 'Selfie segurando o documento', `Seu rosto + o documento ao lado + um papel escrito à mão: ELORA ${c.identidade.codigo || ''}.`, 'user']
+            ];
+            const escolher = async (tipo, file) => {
+                if (!file) return;
+                try { const url = await fotoParaDataUrl(file); setFotos(f => ({ ...f, [tipo]: url })); }
+                catch (e) { alert(e.message); }
+            };
+            const enviar = async () => {
+                if (!fotos.frente || !fotos.verso || !fotos.selfie) return alert('Tire as três fotos antes de enviar.');
+                try {
+                    for (const [tipo, rotulo] of itens) { setEnviando(`Enviando ${rotulo.toLowerCase()}...`); await chamarCrediario('enviar-foto', { id: c.id, tipo, foto: fotos[tipo] }); }
+                    setEnviando('Finalizando...');
+                    await chamarCrediario('concluir-identidade', { id: c.id });
+                    await onEnviado();
+                } catch (e) { alert(e.message); }
+                setEnviando('');
+            };
+            return (
+                <div className="space-y-4">
+                    {c.identidade.status === 'reenviar' ? (
+                        <div className="text-sm bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300 rounded-md p-3"><strong>Precisamos de novas fotos:</strong> {c.identidade.motivo}</div>
+                    ) : (
+                        <p className="text-sm text-slate-600 dark:text-slate-300"><strong>Entrada recebida!</strong> Agora confirme que é você: envie 3 fotos. Conferimos em até 10 minutos (seg. a sáb., horário comercial).</p>
+                    )}
+                    <div className="bg-elora-gold/10 border border-elora-gold/30 rounded-lg p-4 text-center">
+                        <p className="text-[10px] uppercase tracking-widest font-semibold text-slate-500">Escreva num papel e segure na selfie</p>
+                        <p className="font-serif text-3xl tracking-[0.2em] mt-1">ELORA {c.identidade.codigo}</p>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        {itens.map(([tipo, rotulo, dica, cam]) => (
+                            <label key={tipo} className={`block border-2 border-dashed rounded-lg p-3 cursor-pointer transition-colors ${fotos[tipo] ? 'border-emerald-400' : 'border-slate-300 dark:border-slate-600 hover:border-elora-gold'}`}>
+                                <input type="file" accept="image/*" capture={cam} className="sr-only" onChange={e => escolher(tipo, e.target.files && e.target.files[0])} />
+                                {fotos[tipo] ? <img src={fotos[tipo]} alt={rotulo} className="w-full h-32 object-cover rounded-md mb-2" /> : (
+                                    <div className="h-32 rounded-md bg-slate-50 dark:bg-slate-800/50 flex items-center justify-center mb-2"><Icon name={tipo === 'selfie' ? 'scan-face' : 'id-card'} className="w-10 h-10 text-slate-300" /></div>
+                                )}
+                                <p className="text-sm font-semibold flex items-center gap-1.5">{fotos[tipo] && <Icon name="check-circle-2" className="w-4 h-4 text-emerald-500" />}{rotulo}</p>
+                                <p className="text-[11px] text-slate-500 leading-snug mt-0.5">{fotos[tipo] ? 'Toque para tirar de novo.' : dica}</p>
+                            </label>
+                        ))}
+                    </div>
+                    <p className="text-[11px] text-slate-400">As fotos ficam em área restrita, só a equipe da Elora vê, e são apagadas 90 dias após a análise.</p>
+                    <button onClick={enviar} disabled={!!enviando} className="bg-elora-gold text-white px-6 py-3 text-xs font-bold uppercase tracking-widest rounded-md hover:bg-slate-900 transition-colors disabled:opacity-60">{enviando || 'Enviar fotos para análise'}</button>
+                </div>
+            );
+        }
+
         // ===== MINHA CONTA → MEU CREDIÁRIO =====
         function MeuCrediario({ darkMode, destacar }) {
             const [lista, setLista] = useState(null);
@@ -1589,6 +1666,12 @@ const { useState, useEffect, useRef, useContext } = React;
                 catch (e) { console.error(e); setLista([]); }
             };
             useEffect(() => { carregar(); }, []);
+            const aguardando = (lista || []).some(c => c.status === 'Em análise' && c.identidade.status !== 'pendente' && c.identidade.status !== 'reenviar');
+            useEffect(() => {
+                if (!aguardando) return;
+                const t = setInterval(carregar, 30000);
+                return () => clearInterval(t);
+            }, [aguardando]);
             useEffect(() => {
                 if (destacar && lista && lista.length) { const el = document.getElementById('meu-crediario'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
             }, [destacar, lista]);
@@ -1650,11 +1733,17 @@ const { useState, useEffect, useRef, useContext } = React;
                                             {c.linkEntrada && <a href={c.linkEntrada} className={`${btn} inline-block`}>Pagar entrada</a>}
                                         </div>
                                     )}
-                                    {c.status === 'Em análise' && c.identidade.status !== 'aprovada' && (
-                                        <div className="space-y-3 text-sm text-slate-600 dark:text-slate-300">
-                                            <p><strong>Entrada recebida!</strong> Agora vamos confirmar que é você: chamamos no seu WhatsApp para uma <strong>chamada de vídeo rápida (cerca de 2 minutos)</strong>. Tenha em mãos seu documento com foto (RG ou CNH).</p>
-                                            <a href={linkWhats(`Olá! Paguei a entrada do Crediário ${c.codigo} e estou pronto(a) para a chamada de confirmação de identidade.`)} target="_blank" rel="noreferrer" className={`${btn} inline-flex items-center gap-2`}><IconeWhats className="w-4 h-4" /> Estou pronto(a) para a chamada</a>
+                                    {c.status === 'Em análise' && ['pendente', 'reenviar'].includes(c.identidade.status) && (
+                                        <EnvioIdentidade c={c} onEnviado={carregar} darkMode={darkMode} />
+                                    )}
+                                    {c.status === 'Em análise' && c.identidade.status === 'enviada' && (
+                                        <div className="flex items-start gap-3 text-sm text-slate-600 dark:text-slate-300">
+                                            <Icon name="loader-2" className="w-5 h-5 animate-spin text-elora-gold shrink-0 mt-0.5" />
+                                            <p><strong>Fotos recebidas!</strong> Estamos conferindo, em até 10 minutos (seg. a sáb., horário comercial). Esta página atualiza sozinha.</p>
                                         </div>
+                                    )}
+                                    {c.status === 'Em análise' && c.identidade.status === 'reprovada' && (
+                                        <p className="text-sm text-slate-600 dark:text-slate-300">Não conseguimos confirmar sua identidade pelas fotos. Fale com a gente no <a href={linkWhats(`Olá! Sobre o Crediário ${c.codigo}.`)} target="_blank" rel="noreferrer" className="text-elora-gold font-semibold">WhatsApp</a>.</p>
                                     )}
                                     {c.status === 'Em análise' && c.identidade.status === 'aprovada' && (
                                         <p className="text-sm text-slate-600 dark:text-slate-300"><strong>Identidade confirmada.</strong> Estamos analisando o seu crédito, em até 1 dia útil. Você recebe a resposta aqui e no WhatsApp.</p>
@@ -2287,6 +2376,8 @@ const { useState, useEffect, useRef, useContext } = React;
             const [idObs, setIdObs] = useState('');
             const [nDecisao, setNDecisao] = useState('');
             const [obsInterna, setObsInterna] = useState('');
+            const [fotos, setFotos] = useState({});
+            const [zoom, setZoom] = useState(null);
 
             const carregar = async () => {
                 try { const d = await chamarCrediario('admin-listar'); setLista(d.crediarios || []); }
@@ -2331,6 +2422,12 @@ const { useState, useEffect, useRef, useContext } = React;
                 <div className="flex gap-2 text-sm"><Icon name={ok ? 'check-circle-2' : aviso ? 'alert-triangle' : 'x-circle'} className={`w-4 h-4 mt-0.5 shrink-0 ${ok ? 'text-emerald-500' : aviso ? 'text-amber-500' : 'text-red-500'}`} /><span>{children}</span></div>
             );
 
+            if (zoom) return (
+                <div className="fixed inset-0 z-[60] bg-black/85 flex items-center justify-center p-4" onClick={() => setZoom(null)}>
+                    <img src={zoom} alt="Foto ampliada" className="max-w-full max-h-full object-contain rounded-md" />
+                    <button className="absolute top-4 right-4 text-white text-xs font-bold uppercase tracking-widest border border-white/40 rounded-md px-3 py-2">Fechar</button>
+                </div>
+            );
             if (lista === null) return <div className="flex justify-center py-16"><Icon name="loader-2" className="w-6 h-6 animate-spin text-elora-gold" /></div>;
 
             return (
@@ -2398,7 +2495,7 @@ const { useState, useEffect, useRef, useContext } = React;
                                                 <Check ok={ch.maiorDeIdade}>{ch.maiorDeIdade ? 'Maior de 18 anos' : 'Menor de idade ou data inválida'}</Check>
                                                 <Check ok={ch.entradaPaga && ch.valorEntradaOk} aviso={ch.entradaPaga && !ch.valorEntradaOk}>{!ch.entradaPaga ? 'Entrada ainda não paga' : ch.valorEntradaOk ? `Entrada paga (${brl(c.entrada.valorPago)} via ${c.entrada.metodo || '—'})` : `Entrada paga com valor abaixo do esperado (${brl(c.entrada.valorPago)})`}</Check>
                                                 {ch.entradaPaga && <Check aviso>Confira no app da InfinitePay se o pagador da entrada é {c.cliente.nome} (PIX de terceiros = sinal de fraude){c.entrada.comprovante && <> · <a href={c.entrada.comprovante} target="_blank" rel="noreferrer" className="text-elora-gold font-semibold">comprovante</a></>}</Check>}
-                                                <Check ok={c.identidade.status === 'aprovada'} aviso={c.identidade.status === 'pendente'}>Identidade: {c.identidade.status === 'aprovada' ? 'confirmada por vídeo' : c.identidade.status === 'reprovada' ? 'REPROVADA' : 'pendente (chamada de vídeo)'}</Check>
+                                                <Check ok={c.identidade.status === 'aprovada'} aviso={c.identidade.status !== 'aprovada' && c.identidade.status !== 'reprovada'}>Identidade: {({ aprovada: 'fotos conferidas e aprovadas', reprovada: 'REPROVADA', enviada: 'fotos enviadas, aguardando sua conferência', reenviar: 'aguardando novas fotos do cliente', pendente: 'cliente ainda não enviou as fotos' })[c.identidade.status] || c.identidade.status}</Check>
                                                 <Check ok={!!c.credito || ch.recorrente} aviso={!c.credito && !ch.recorrente}>{c.credito ? `Crédito consultado: score ${c.credito.score ?? '—'}, ${c.credito.restricoes === 'sim' ? 'COM restrições' : 'sem restrições'}` : ch.recorrente ? 'Cliente recorrente sem atraso (pode pular a consulta)' : 'Consulta de crédito pendente'}</Check>
                                             </div>
                                         </div>
@@ -2406,14 +2503,38 @@ const { useState, useEffect, useRef, useContext } = React;
                                         {c.status === 'Em análise' && (
                                             <>
                                                 <div className={sec}>
-                                                    <p className={rot}>1. Identidade (chamada de vídeo)</p>
-                                                    <p className="text-xs text-slate-500 mb-2">Faça uma chamada de vídeo pelo WhatsApp: peça o documento com foto ao lado do rosto, confira nome, CPF e foto, e peça para virar o rosto. Não guarde prints do documento.</p>
-                                                    <div className="flex flex-wrap gap-2 mb-2">
-                                                        <a href={wa(c.cliente.telefone, `Olá, ${c.cliente.nome.split(' ')[0]}! Recebemos a entrada do seu Crediário Elora ${c.codigo}. Para sua segurança, vamos confirmar sua identidade numa chamada de vídeo rápida (2 min). Pode ser agora? Tenha seu RG ou CNH em mãos.`)} target="_blank" rel="noreferrer" className={`${b2} inline-flex items-center gap-1.5`}><IconeWhats className="w-3.5 h-3.5" /> Chamar para vídeo</a>
-                                                        <button disabled={ocupado} onClick={() => agir('admin-atualizar', { identidade: { status: 'aprovada', obs: idObs } })} className={b1}>Identidade confirmada</button>
-                                                        <button disabled={ocupado} onClick={() => agir('admin-atualizar', { identidade: { status: 'reprovada', obs: idObs } })} className={bR}>Reprovar</button>
-                                                    </div>
-                                                    <input value={idObs} onChange={e => setIdObs(e.target.value)} className={campo} placeholder="Observação (ex.: documento CNH conferido, rosto confere)" />
+                                                    <p className={rot}>1. Identidade (fotos)</p>
+                                                    {['pendente', 'reenviar'].includes(c.identidade.status) && <p className="text-sm text-slate-500">{c.identidade.status === 'reenviar' ? `Novas fotos pedidas: ${c.identidade.motivo}. ` : ''}Aguardando o cliente enviar as fotos. Código da selfie: <strong>ELORA {c.identidade.codigo}</strong>.</p>}
+                                                    {['enviada', 'aprovada', 'reprovada'].includes(c.identidade.status) && (
+                                                        !fotos[c.id] ? (
+                                                            <button disabled={ocupado} onClick={async () => { setOcupado(true); try { const d = await chamarCrediario('admin-fotos', { id: c.id }); setFotos(f => ({ ...f, [c.id]: d })); } catch (e) { alert(e.message); } setOcupado(false); }} className={b1}>Ver as fotos</button>
+                                                        ) : (
+                                                            <div className="space-y-3">
+                                                                <div className="grid grid-cols-3 gap-2">
+                                                                    {[['frente', 'Frente'], ['verso', 'Verso'], ['selfie', 'Selfie']].map(([t, r]) => fotos[c.id].fotos[t] ? (
+                                                                        <button key={t} onClick={() => setZoom(fotos[c.id].fotos[t])} className="text-left"><img src={fotos[c.id].fotos[t]} alt={r} className="w-full h-28 object-cover rounded-md border border-slate-200 dark:border-slate-700" /><span className="text-[10px] uppercase tracking-widest text-slate-400">{r} · ampliar</span></button>
+                                                                    ) : <div key={t} className="h-28 rounded-md bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-[10px] text-slate-400 text-center p-2">{r}: apagada ou não enviada</div>)}
+                                                                </div>
+                                                                <div className="text-xs text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/50 rounded-md p-3 space-y-1">
+                                                                    <p><strong>Confira antes de aprovar:</strong></p>
+                                                                    <p>• Na selfie aparece o papel escrito à mão <strong>ELORA {fotos[c.id].codigo}</strong> (sem o código certo = reprovar ou pedir de novo).</p>
+                                                                    <p>• O rosto da selfie é o mesmo da foto do documento.</p>
+                                                                    <p>• Nome e CPF do documento: <strong>{c.cliente.nome}</strong> · {c.cpf.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, '$1.$2.$3-$4')}.</p>
+                                                                    <p>• Não é foto de tela: procure listras/moiré, brilho de monitor, bordas de celular ou cantos cortados.</p>
+                                                                </div>
+                                                            </div>
+                                                        )
+                                                    )}
+                                                    {c.identidade.status === 'enviada' && (
+                                                        <div className="mt-3 space-y-2">
+                                                            <input value={idObs} onChange={e => setIdObs(e.target.value)} className={campo} placeholder="Observação ou o que o cliente deve corrigir" />
+                                                            <div className="flex flex-wrap gap-2">
+                                                                <button disabled={ocupado || !fotos[c.id]} onClick={() => agir('admin-atualizar', { identidade: { status: 'aprovada', obs: idObs } })} className={b1}>Aprovar identidade</button>
+                                                                <button disabled={ocupado} onClick={() => { if (!idObs.trim()) return alert('Escreva no campo acima o que o cliente deve corrigir (ex.: código não aparece na selfie).'); agir('admin-atualizar', { identidade: { status: 'reenviar', obs: idObs.trim() } }).then(r => { if (r) window.open(wa(c.cliente.telefone, `Olá, ${c.cliente.nome.split(' ')[0]}! Precisamos de novas fotos para o seu Crediário Elora ${c.codigo}: ${idObs.trim()}. É só enviar de novo em Minha Conta: ${site}`), '_blank'); }); }} className={b2}>Pedir novas fotos</button>
+                                                                <button disabled={ocupado} onClick={() => { if (confirm('Reprovar a identidade? Use quando houver sinal de fraude.')) agir('admin-atualizar', { identidade: { status: 'reprovada', obs: idObs } }); }} className={bR}>Reprovar</button>
+                                                            </div>
+                                                        </div>
+                                                    )}
                                                 </div>
                                                 <div className={sec}>
                                                     <p className={rot}>2. Consulta de crédito</p>
