@@ -1,4 +1,4 @@
-// Crediário Elora: um endpoint só, com o campo "acao" (economiza funções na Vercel).
+// EloraCred: um endpoint só, com o campo "acao" (economiza funções na Vercel).
 // Cliente: solicitar, meus, contrato, aceitar-contrato, pagar-parcela, alternativa.
 // Admin: admin-listar, admin-atualizar, admin-decidir, admin-parcela, admin-reembolso, admin-cancelar.
 import { db, adminAuth, SITE_URL } from './_firebaseAdmin.js';
@@ -41,7 +41,7 @@ async function marcarFotosParaApagar(id) {
 async function criarPixEntrada(c) {
   const r = await criarCobrancaAsaas({
     referencia: c.entrada.order_nsu, valor: c.valores.entrada, forma: 'PIX', cliente: c.cliente,
-    descricao: `Elora: entrada do crediário ${c.codigo} (pedido ${c.pedidoNsu})`
+    descricao: `Elora: entrada do EloraCred ${c.codigo} (pedido ${c.pedidoNsu})`
   });
   return { asaasId: r.id, link: r.url || null, criadaEm: agora() };
 }
@@ -98,7 +98,7 @@ const ACOES = {
   // ===== CLIENTE =====
   async solicitar({ uid, body }) {
     const cfg = await lerConfigCrediario();
-    if (!cfg.ativo && body.teste !== true && !ehAdmin(uid)) throw erro(403, 'O crediário ainda não está disponível.');
+    if (!cfg.ativo && body.teste !== true && !ehAdmin(uid)) throw erro(403, 'O EloraCred ainda não está disponível.');
 
     const pedidoRef = db.collection('pedidos').doc(String(body.pedidoId || ''));
     const ps = await pedidoRef.get();
@@ -112,9 +112,9 @@ const ACOES = {
     const nasc = String(body.nascimento || '');
     const anos = /^\d{4}-\d{2}-\d{2}$/.test(nasc) ? idade(nasc) : null;
     if (anos === null || anos > 110) throw erro(400, 'Informe uma data de nascimento válida.');
-    if (anos < 18) throw erro(400, 'O crediário é só para maiores de 18 anos.');
+    if (anos < 18) throw erro(400, 'O EloraCred é só para maiores de 18 anos.');
     if (!RENDAS.includes(body.renda)) throw erro(400, 'Informe sua faixa de renda.');
-    if (body.autorizaConsulta !== true || body.aceitaCondicoes !== true) throw erro(400, 'É preciso autorizar a consulta e aceitar as condições do crediário.');
+    if (body.autorizaConsulta !== true || body.aceitaCondicoes !== true) throw erro(400, 'É preciso autorizar a consulta e aceitar as condições do EloraCred.');
 
     const perfil = await db.collection('usuarios').doc(uid).get();
     const p = perfil.exists ? perfil.data() : {};
@@ -129,7 +129,7 @@ const ACOES = {
       const x = { id: d.id, ...d.data() };
       if (x.pedidoId === ps.id && ['Aguardando fotos', 'Aguardando entrada'].includes(x.status)) return { id: d.id, proximo: x.status === 'Aguardando fotos' ? 'fotos' : 'entrada' };
       if (x.recusa && x.recusa.em && Date.now() - new Date(x.recusa.em).getTime() < 90 * 86400000) {
-        throw erro(409, 'O crediário não está disponível para este CPF no momento. Você pode pagar no cartão ou no PIX.');
+        throw erro(409, 'O EloraCred não está disponível para este CPF no momento. Você pode pagar no cartão ou no PIX.');
       }
       if (x.status === 'Aguardando fotos' && x.uid === uid) {
         await d.ref.update({ status: 'Cancelado', canceladoEm: agora(), motivoCancelamento: 'Substituído por um novo pedido de crediário', historico: [...(x.historico || []), { em: agora(), o: 'Cancelado: cliente começou outro pedido' }] });
@@ -142,12 +142,12 @@ const ACOES = {
     }
 
     const of = await recalcularPedido(pedidoRef, pedido, uid);
-    if (of.valorTotal < cfg.valorMinimo) throw erro(400, `O crediário vale para compras a partir de ${brl(cfg.valorMinimo)}.`);
+    if (of.valorTotal < cfg.valorMinimo) throw erro(400, `O EloraCred vale para compras a partir de ${brl(cfg.valorMinimo)}.`);
 
     // Limite pré-aprovado (saldo a prazo) e número máximo de crediários ao mesmo tempo
     const lim = await calcularLimite(cpf, cfg, docs);
     const saldoNovo = arred(of.valorTotal - calcularPlano(of.valorTotal, cfg.entradaPct, n).entrada);
-    if (lim.abertos >= lim.maxAbertos) throw erro(409, `Você já tem ${lim.abertos} crediários em andamento, o máximo permitido. Quite um deles para abrir outro.`);
+    if (lim.abertos >= lim.maxAbertos) throw erro(409, `Você já tem ${lim.abertos} compras no EloraCred em andamento, o máximo permitido. Quite uma delas para abrir outra.`);
     if (saldoNovo > lim.disponivel + 0.009) throw erro(409, `Esta compra precisa de ${brl(saldoNovo)} de limite e você tem ${brl(lim.disponivel)} disponível (limite de ${brl(lim.limite)}). Diminua o valor, escolha outro produto ou pague no cartão ou PIX.`, { limite: lim });
 
     const plano = calcularPlano(of.valorTotal, cfg.entradaPct, n);
@@ -216,7 +216,7 @@ const ACOES = {
     const pedidoPago = await efetivarVenda(c.pedidoId, { metodo: 'crediario', crediarioId: ref.id, valorPago: c.valores.total, entrada: c.valores.entrada, parcelas: c.valores.nParcelas });
     if (pedidoPago) await notificarVenda(pedidoPago, { metodo: `Crediário (entrada ${brl(c.valores.entrada)} + ${c.valores.nParcelas}x)`, parcelas: c.valores.nParcelas, valorPago: c.valores.total }).catch(() => {});
     const lista = parcelas.map(p => `${p.n}ª parcela: ${brl(p.valor)} em ${p.vencimento.split('-').reverse().join('/')}`).join('\n');
-    await avisarCliente(c, { titulo: 'Contrato assinado', texto: `Tudo certo com o crediário ${c.codigo}! Seu perfume já foi para separação.\n\nSuas parcelas:\n${lista}\n\nVocê recebe um lembrete antes de cada vencimento.`, tag: `crd-${ref.id}` });
+    await avisarCliente(c, { titulo: 'Contrato assinado', texto: `Tudo certo com o EloraCred ${c.codigo}! Seu perfume já foi para separação.\n\nSuas parcelas:\n${lista}\n\nVocê recebe um lembrete antes de cada vencimento.`, tag: `crd-${ref.id}` });
     return { ok: true };
   },
 
@@ -230,7 +230,7 @@ const ACOES = {
     if (anterior) throw erro(409, `Pague antes a ${anterior.n}ª parcela.`);
     const at = valorAtualizado(c.parcelas[idx]);
     const order_nsu = nsuParcela(ref.id, n);
-    const desc = `Elora: ${n}ª parcela do crediário ${c.codigo}` + (at.atraso ? ` (com ${at.atraso} dia(s) de atraso)` : '');
+    const desc = `Elora: ${n}ª parcela do EloraCred ${c.codigo}` + (at.atraso ? ` (com ${at.atraso} dia(s) de atraso)` : '');
     const url = await criarLinkPagamento({ order_nsu, cliente: c.cliente, itens: [{ descricao: desc, valor: at.valor }] });
     const parcelas = c.parcelas.map((p, i) => i === idx ? { ...p, cobranca: { order_nsu, link: url, valor: at.valor, multa: at.multa, juros: at.juros, em: agora() } } : p);
     await ref.update({ parcelas });
@@ -249,7 +249,7 @@ const ACOES = {
     }
     if (body.opcao === 'reembolso') {
       await ref.update({ 'recusa.escolha': 'reembolso', 'recusa.reembolsoPedidoEm': agora(), historico: [...(c.historico || []), { em: agora(), o: 'Cliente pediu a devolução da entrada' }] });
-      await notificarTexto(`💸 *Devolver entrada do crediário ${c.codigo}*\nCliente: ${c.cliente.nome} (${c.cliente.telefone})\nValor: ${brl(c.valores.entrada)}\nFaça o estorno no app da Asaas e marque "Reembolso feito" no painel.`, `Devolver entrada ${c.codigo}`);
+      await notificarTexto(`💸 *Devolver entrada do EloraCred ${c.codigo}*\nCliente: ${c.cliente.nome} (${c.cliente.telefone})\nValor: ${brl(c.valores.entrada)}\nFaça o estorno no app da Asaas e marque "Reembolso feito" no painel.`, `Devolver entrada ${c.codigo}`);
       return { ok: true };
     }
     throw erro(400, 'Opção inválida.');
@@ -306,13 +306,13 @@ const ACOES = {
       }
       const url = await criarLinkPagamento({
         order_nsu: c.entrada.order_nsu, cliente: c.cliente,
-        itens: [{ descricao: `Elora: entrada do crediário ${c.codigo} (pedido ${c.pedidoNsu})`, valor: c.valores.entrada }]
+        itens: [{ descricao: `Elora: entrada do EloraCred ${c.codigo} (pedido ${c.pedidoNsu})`, valor: c.valores.entrada }]
       });
       await ref.update({ status: 'Aguardando entrada', 'entrada.link': url || null, identidade, historico });
       return { ok: true, url };
     }
     await ref.update({ identidade, historico });
-    await notificarTexto(`📸 *Fotos para conferir* — crediário ${c.codigo}\nCliente: ${c.cliente.nome}\n\nConfira no painel → Crediário (prometemos resposta em até 10 minutos).`, `Fotos para conferir ${c.codigo}`);
+    await notificarTexto(`📸 *Fotos para conferir* — EloraCred ${c.codigo}\nCliente: ${c.cliente.nome}\n\nConfira no painel → Crediário (prometemos resposta em até 10 minutos).`, `Fotos para conferir ${c.codigo}`);
     return { ok: true };
   },
 
@@ -357,7 +357,7 @@ const ACOES = {
     const at = valorAtualizado(c.parcelas[idx]);
     if (!asaasAtivo()) {
       const order_nsu = nsuParcela(ref.id, n);
-      const url = await criarLinkPagamento({ order_nsu, cliente: c.cliente, itens: [{ descricao: `Elora: ${n}ª parcela do crediário ${c.codigo}`, valor: at.valor }] });
+      const url = await criarLinkPagamento({ order_nsu, cliente: c.cliente, itens: [{ descricao: `Elora: ${n}ª parcela do EloraCred ${c.codigo}`, valor: at.valor }] });
       return { link: url, valor: at.valor };
     }
     // Reaproveita a cobrança PIX de hoje se o valor não mudou (multa/juros mudam o valor a cada dia de atraso)
@@ -369,7 +369,7 @@ const ACOES = {
     }
     if (!qr) {
       const order_nsu = nsuParcela(ref.id, n);
-      const desc = `Elora: ${n}ª parcela do crediário ${c.codigo}` + (at.atraso ? ` (com ${at.atraso} dia(s) de atraso)` : '');
+      const desc = `Elora: ${n}ª parcela do EloraCred ${c.codigo}` + (at.atraso ? ` (com ${at.atraso} dia(s) de atraso)` : '');
       const r = await criarCobrancaAsaas({ referencia: order_nsu, valor: at.valor, forma: 'PIX', cliente: c.cliente, descricao: desc });
       cob = { order_nsu, asaasId: r.id, link: r.url || null, pix: true, valor: at.valor, multa: at.multa, juros: at.juros, dia: hoje, em: agora() };
       const parcelas = c.parcelas.map((p, i) => i === idx ? { ...p, cobranca: cob } : p);
@@ -497,11 +497,11 @@ const ACOES = {
     if (h.length) m.historico = [...(c.historico || []), ...h.map(o => ({ em: agora(), o }))];
     await ref.update(m);
     if (m.identidade && m.identidade.status === 'reenviar') {
-      await avisarCliente(c, { titulo: 'Precisamos de novas fotos', texto: `Para continuar o crediário ${c.codigo}, envie as fotos de novo.\n\nO que corrigir: ${m.identidade.motivo}`, botao: 'Enviar novas fotos', tag: `crd-${body.id}` });
+      await avisarCliente(c, { titulo: 'Precisamos de novas fotos', texto: `Para continuar o EloraCred ${c.codigo}, envie as fotos de novo.\n\nO que corrigir: ${m.identidade.motivo}`, botao: 'Enviar novas fotos', tag: `crd-${body.id}` });
     } else if (m.identidade && m.identidade.status === 'aprovada') {
-      await avisarCliente(c, { titulo: 'Fotos aprovadas', texto: `Suas fotos do crediário ${c.codigo} foram aprovadas. Agora estamos analisando o crédito e avisamos você assim que terminar.`, tag: `crd-${body.id}` });
+      await avisarCliente(c, { titulo: 'Fotos aprovadas', texto: `Suas fotos do EloraCred ${c.codigo} foram aprovadas. Agora estamos analisando o crédito e avisamos você assim que terminar.`, tag: `crd-${body.id}` });
     } else if (m.identidade && m.identidade.status === 'reprovada') {
-      await avisarCliente(c, { titulo: 'Não confirmamos sua identidade', texto: `Não conseguimos confirmar sua identidade pelas fotos do crediário ${c.codigo}. Fale com a gente pelo WhatsApp para resolver.`, tag: `crd-${body.id}` });
+      await avisarCliente(c, { titulo: 'Não confirmamos sua identidade', texto: `Não conseguimos confirmar sua identidade pelas fotos do EloraCred ${c.codigo}. Fale com a gente pelo WhatsApp para resolver.`, tag: `crd-${body.id}` });
     }
     return { ok: true };
   },
@@ -526,12 +526,12 @@ const ACOES = {
       const venc = gerarVencimentos(n);
       parcelas.forEach((p, i) => { p.vencimento = venc[i]; });
       await ref.update({ status: 'Aprovado', aprovadoEm: agora(), parcelas, 'valores.nParcelas': n, historico: [...(c.historico || []), { em: agora(), o: `Aprovado (${n}x)` }] });
-      const aviso = await avisarCliente(c, { titulo: 'Crediário aprovado!', texto: `Boa notícia: o crediário ${c.codigo} foi aprovado em ${n}x de ${brl(parcelas[0].valor)}.\n\nPara o perfume ir para separação, escolha a data da 1ª parcela e assine o contrato em Minha Conta.`, botao: 'Assinar o contrato', tag: `crd-${body.id}` });
+      const aviso = await avisarCliente(c, { titulo: 'EloraCred aprovado!', texto: `Boa notícia: o EloraCred ${c.codigo} foi aprovado em ${n}x de ${brl(parcelas[0].valor)}.\n\nPara o perfume ir para separação, escolha a data da 1ª parcela e assine o contrato em Minha Conta.`, botao: 'Assinar o contrato', tag: `crd-${body.id}` });
       return { ok: true, aviso };
     }
     if (body.decisao === 'recusar') {
       await ref.update({ status: 'Recusado', recusa: { em: agora(), motivoInterno: String(body.motivo || '').slice(0, 500) }, historico: [...(c.historico || []), { em: agora(), o: 'Recusado' }] });
-      const aviso = await avisarCliente(c, { titulo: 'Resposta do seu crediário', texto: `Não conseguimos aprovar o crediário ${c.codigo} desta vez. Sua entrada de ${brl(c.valores.entrada)} está guardada: você pode terminar a compra no cartão ou PIX com a entrada abatida, ou receber a entrada de volta.`, botao: 'Escolher como seguir', tag: `crd-${body.id}` });
+      const aviso = await avisarCliente(c, { titulo: 'Resposta do seu EloraCred', texto: `Não conseguimos aprovar o EloraCred ${c.codigo} desta vez. Sua entrada de ${brl(c.valores.entrada)} está guardada: você pode terminar a compra no cartão ou PIX com a entrada abatida, ou receber a entrada de volta.`, botao: 'Escolher como seguir', tag: `crd-${body.id}` });
       return { ok: true, aviso };
     }
     throw erro(400, 'Decisão inválida.');

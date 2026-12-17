@@ -75,7 +75,7 @@ function htmlEmail({ titulo, texto, url, botao }) {
 <p style="font-size:14px;line-height:1.6;margin:0 0 20px;white-space:pre-line">${esc(texto)}</p>
 <a href="${link}" style="display:inline-block;background:#D4AF37;color:#fff;text-decoration:none;font-weight:bold;font-size:12px;letter-spacing:2px;text-transform:uppercase;padding:14px 22px;border-radius:6px">${esc(botao || 'Abrir Minha Conta')}</a>
 </div>
-<p style="font-size:11px;color:#999;margin-top:20px">Você recebeu este e-mail porque tem um pedido no Crediário Elora.</p>
+<p style="font-size:11px;color:#999;margin-top:20px">Você recebeu este e-mail porque tem um pedido no EloraCred.</p>
 </div></body></html>`;
 }
 

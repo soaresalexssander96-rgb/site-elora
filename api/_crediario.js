@@ -1,4 +1,4 @@
-// Regras do Crediário Elora (venda a prazo da própria loja).
+// Regras do EloraCred (venda a prazo da própria loja).
 // Os dados ficam na coleção "crediarios", acessada só pelo servidor (Admin SDK).
 import crypto from 'node:crypto';
 import { db } from './_firebaseAdmin.js';
@@ -110,7 +110,7 @@ export function textoContrato(c, cfg) {
   const itens = (c.itens || []).map(i => `- ${i.qtd}x ${i.marca ? i.marca + ' ' : ''}${i.nome}: ${brl(i.preco * i.qtd)}`).join('\n');
   const parcelas = (c.parcelas || []).map(p => `- ${p.n}ª parcela: ${brl(p.valor)}, vencimento ${fmtData(p.vencimento)}`).join('\n');
   return [
-    `CONTRATO DE COMPRA E VENDA A PRAZO — CREDIÁRIO ELORA Nº ${c.codigo}`,
+    `CONTRATO DE COMPRA E VENDA A PRAZO — ELORACRED Nº ${c.codigo}`,
     ``,
     `VENDEDOR: ${cfg.vendedor}.`,
     `COMPRADOR: ${cli.nome}, CPF ${String(cli.cpf || "").replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, "$1.$2.$3-$4")}, nascido(a) em ${fmtData(c.cadastro && c.cadastro.nascimento)}, e-mail ${cli.email}, WhatsApp ${cli.telefone}, residente em ${end}.`,
@@ -251,14 +251,14 @@ export async function registrarPagamentoCrediario(info, { order_nsu, transaction
 
   if (resultado === 'entrada') {
     const { avisarCliente } = await import('./_avisoCliente.js');
-    await avisarCliente(c, { titulo: 'Entrada recebida', texto: `Recebemos a entrada de ${brl(dadosPag.valorPago)} do crediário ${c.codigo}. Agora conferimos suas fotos e analisamos o crédito. Avisamos você assim que tivermos a resposta.`, tag: `crd-${info.id}` });
+    await avisarCliente(c, { titulo: 'Entrada recebida', texto: `Recebemos a entrada de ${brl(dadosPag.valorPago)} do EloraCred ${c.codigo}. Agora conferimos suas fotos e analisamos o crédito. Avisamos você assim que tivermos a resposta.`, tag: `crd-${info.id}` });
     const comFotos = c.identidade && c.identidade.status === 'enviada';
     await notificarTexto(`🧾 *Crediário ${c.codigo} para analisar*\nEntrada paga: ${brl(dadosPag.valorPago)}\nCliente: ${c.cliente.nome}\nWhatsApp: ${c.cliente.telefone}\n\n${comFotos ? '📸 Fotos do documento já enviadas: confira no painel → Crediário (prometemos resposta em até 10 minutos). Depois, consulte o CPF.' : 'Aguardando o cliente enviar as fotos do documento e a selfie.'}`, `Crediário ${c.codigo} para analisar`);
   } else if (resultado === 'parcela') {
     const { avisarCliente } = await import('./_avisoCliente.js');
-    await avisarCliente(c, { titulo: extra.quitado ? 'Crediário quitado!' : 'Parcela paga', texto: extra.quitado ? `Recebemos a última parcela do crediário ${c.codigo}. Obrigado! Na próxima compra a aprovação é mais rápida.` : `Recebemos o pagamento da ${extra.n}ª parcela (${brl(dadosPag.valorPago)}) do crediário ${c.codigo}. Obrigado!`, tag: `crd-${info.id}` });
+    await avisarCliente(c, { titulo: extra.quitado ? 'EloraCred quitado!' : 'Parcela paga', texto: extra.quitado ? `Recebemos a última parcela do EloraCred ${c.codigo}. Obrigado! Na próxima compra a aprovação é mais rápida.` : `Recebemos o pagamento da ${extra.n}ª parcela (${brl(dadosPag.valorPago)}) do EloraCred ${c.codigo}. Obrigado!`, tag: `crd-${info.id}` });
     const aviso = extra.negativada ? `\n\n⚠️ Esta parcela estava NEGATIVADA. Dê baixa no Serasa em até 5 dias úteis e marque no painel.` : '';
-    await notificarTexto(`✅ *Parcela paga* — crediário ${c.codigo}\n${extra.n}ª parcela: ${brl(dadosPag.valorPago)}\nCliente: ${c.cliente.nome}${extra.quitado ? '\n🎉 Crediário quitado!' : ''}${aviso}`, `Parcela paga ${c.codigo}`);
+    await notificarTexto(`✅ *Parcela paga* — EloraCred ${c.codigo}\n${extra.n}ª parcela: ${brl(dadosPag.valorPago)}\nCliente: ${c.cliente.nome}${extra.quitado ? '\n🎉 Crediário quitado!' : ''}${aviso}`, `Parcela paga ${c.codigo}`);
   } else if (resultado === 'restante') {
     const ped = await efetivarVenda(c.pedidoId, { metodo: 'entrada + restante', crediarioId: info.id, valorPago: c.valores.total });
     if (ped) await notificarVenda(ped, { metodo: 'Entrada + restante', parcelas: dadosPag.parcelasCartao, valorPago: c.valores.total }).catch(() => {});
