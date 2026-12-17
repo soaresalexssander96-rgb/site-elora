@@ -1,9 +1,29 @@
 {
   "rewrites": [
-    { "source": "/p/:id", "destination": "/api/produto?id=:id" },
-    { "source": "/sitemap.xml", "destination": "/api/sitemap" }
+    {
+      "source": "/p/:id",
+      "destination": "/api/produto?id=:id"
+    },
+    {
+      "source": "/sitemap.xml",
+      "destination": "/api/sitemap"
+    }
   ],
   "crons": [
-    { "path": "/api/limpar-pedidos", "schedule": "0 9 * * *" }
-  ]
+    {
+      "path": "/api/limpar-pedidos",
+      "schedule": "0 9 * * *"
+    }
+  ],
+  "functions": {
+    "api/crediario.js": {
+      "maxDuration": 60
+    },
+    "api/webhook-asaas.js": {
+      "maxDuration": 60
+    },
+    "api/webhook.js": {
+      "maxDuration": 60
+    }
+  }
 }

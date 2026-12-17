@@ -405,7 +405,7 @@ const { useState, useEffect, useRef, useContext } = React;
                             </ul>
                         </Secao>
                         {mostraCred && <Secao titulo="EloraCred (compra a prazo)">
-                            <p>Se você escolher o EloraCred, também tratamos sua <strong>data de nascimento e faixa de renda</strong>, consultamos seu CPF em <strong>birôs de crédito</strong> (como Serasa e SPC) com a sua autorização e confirmamos sua identidade pelas <strong>fotos do seu documento e uma selfie</strong> que você envia, para analisar o crédito e evitar fraudes em seu nome (LGPD, art. 7º, X, e art. 11, II, "g"). As fotos ficam em área restrita, vistas só pela equipe da loja, e são <strong>apagadas 90 dias depois da análise</strong>. Da consulta de crédito guardamos só o resultado (aprovado ou não, score e se havia restrições), nunca o relatório completo. Em caso de parcela vencida e não paga, o débito pode ser informado a cadastros de proteção ao crédito, sempre com aviso prévio.</p>
+                            <p>Se você escolher o EloraCred, também tratamos sua <strong>data de nascimento e faixa de renda</strong>, consultamos seu CPF em <strong>birôs de crédito</strong> (como Serasa e SPC) com a sua autorização e confirmamos sua identidade pelas <strong>fotos do seu documento e uma selfie</strong> que você envia, para analisar o crédito e evitar fraudes em seu nome (LGPD, art. 7º, X, e art. 11, II, "g"). As fotos ficam em área restrita, vistas só pela equipe da loja e pelo sistema de conferência automática (que usa inteligência artificial de um fornecedor de tecnologia, a Anthropic, apenas para ler o documento e comparar com a selfie, sem uso das imagens para outros fins), e são <strong>apagadas 90 dias depois da análise</strong>. A conferência das fotos e a aprovação dentro do limite pré-aprovado podem ser feitas de forma automatizada; nesse caso, você pode pedir que uma pessoa da equipe revise a decisão, pelo WhatsApp (LGPD, art. 20). Quando a conferência automática tem qualquer dúvida, a análise é sempre feita por uma pessoa. Da consulta de crédito guardamos só o resultado (aprovado ou não, score e se havia restrições), nunca o relatório completo. Em caso de parcela vencida e não paga, o débito pode ser informado a cadastros de proteção ao crédito, sempre com aviso prévio.</p>
                         </Secao>}
                         <Secao titulo="Cookies e armazenamento local">
                             <p>Usamos apenas o armazenamento <strong>essencial</strong> do navegador, para manter você conectado e lembrar sua sacola, seus favoritos e sua preferência de tema claro/escuro.</p>
@@ -2283,7 +2283,7 @@ const { useState, useEffect, useRef, useContext } = React;
         const pushSuportado = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
         const registrarSW = () => navigator.serviceWorker.register('/sw.js');
 
-        function AvisosBotao({ email, compacto }) {
+        function AvisosBotao({ email, compacto, loja }) {
             const [estado, setEstado] = useState('verificando');
             const [ocupado, setOcupado] = useState(false);
             const [ajudaIOS, setAjudaIOS] = useState(false);
@@ -2318,7 +2318,7 @@ const { useState, useEffect, useRef, useContext } = React;
             const textoEmail = email ? <> Também mandamos por e-mail para <strong>{email}</strong>.</> : null;
             if (estado === 'verificando') return null;
             const base = 'flex items-start gap-3 rounded-lg p-3 text-xs border';
-            if (estado === 'ativo') return <div className={`${base} border-emerald-200 dark:border-emerald-900/50 bg-emerald-50 dark:bg-emerald-900/10 text-emerald-800 dark:text-emerald-300`}><Icon name="bell-ring" className="w-4 h-4 shrink-0 mt-0.5" /><p><strong>Avisos ativados neste aparelho.</strong> Você recebe a resposta na hora.{textoEmail}</p></div>;
+            if (estado === 'ativo') return <div className={`${base} border-emerald-200 dark:border-emerald-900/50 bg-emerald-50 dark:bg-emerald-900/10 text-emerald-800 dark:text-emerald-300`}><Icon name="bell-ring" className="w-4 h-4 shrink-0 mt-0.5" /><p><strong>Avisos ativados neste aparelho.</strong> {loja ? 'Você recebe aqui cada venda, cada EloraCred para conferir e o resumo do dia.' : <>Você recebe a resposta na hora.{textoEmail}</>}</p></div>;
             if (estado === 'ios') return (
                 <div className={`${base} border-slate-200 dark:border-slate-700`}>
                     <Icon name="bell" className="w-4 h-4 shrink-0 mt-0.5 text-elora-gold" />
@@ -2340,8 +2340,8 @@ const { useState, useEffect, useRef, useContext } = React;
                 <div className={`${base} border-elora-gold/40 bg-elora-gold/5`}>
                     <Icon name="bell" className="w-5 h-5 shrink-0 text-elora-gold" />
                     <div className="flex-1">
-                        <p className="text-sm font-semibold">{compacto ? 'Lembretes das parcelas no celular' : 'Receba a resposta na hora'}</p>
-                        <p className="mt-0.5 text-slate-600 dark:text-slate-300">{compacto ? 'Avisamos antes de cada vencimento.' : 'Avisamos neste aparelho, mesmo com o site fechado.'}{textoEmail}</p>
+                        <p className="text-sm font-semibold">{loja ? 'Avisos da loja neste celular' : compacto ? 'Lembretes das parcelas no celular' : 'Receba a resposta na hora'}</p>
+                        <p className="mt-0.5 text-slate-600 dark:text-slate-300">{loja ? 'Cada venda, cada EloraCred que precisa de você e o resumo do dia, mesmo com o site fechado.' : compacto ? 'Avisamos antes de cada vencimento.' : 'Avisamos neste aparelho, mesmo com o site fechado.'}{loja ? null : textoEmail}</p>
                         <button type="button" onClick={ativar} disabled={ocupado} className="mt-3 w-full sm:w-auto bg-elora-gold text-white px-5 py-3 rounded-md text-[11px] font-bold uppercase tracking-widest disabled:opacity-60 inline-flex items-center justify-center gap-2"><Icon name="bell-ring" className="w-4 h-4" /> {ocupado ? 'Ativando...' : 'Ativar avisos'}</button>
                     </div>
                 </div>
@@ -3235,9 +3235,10 @@ const { useState, useEffect, useRef, useContext } = React;
             const [obsInterna, setObsInterna] = useState('');
             const [fotos, setFotos] = useState({});
             const [zoom, setZoom] = useState(null);
+            const [agenteLigado, setAgenteLigado] = useState(null);
 
             const carregar = async () => {
-                try { const d = await chamarCrediario('admin-listar'); setLista(d.crediarios || []); }
+                try { const d = await chamarCrediario('admin-listar'); setLista(d.crediarios || []); setAgenteLigado(!!d.agenteAtivo); }
                 catch (e) { alert(e.message); setLista([]); }
             };
             useEffect(() => { carregar(); }, []);
@@ -3291,6 +3292,14 @@ const { useState, useEffect, useRef, useContext } = React;
 
             return (
                 <div className="animate-fade-in space-y-6">
+                    <AvisosBotao loja />
+                    {agenteLigado !== null && (
+                        <div className={`text-xs p-3 rounded-md border flex gap-2 items-start ${agenteLigado ? 'bg-emerald-50 dark:bg-emerald-900/10 border-emerald-200 dark:border-emerald-900/40 text-emerald-800 dark:text-emerald-300' : 'bg-slate-50 dark:bg-slate-800/50 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'}`}>
+                            <Icon name="bot" className="w-4 h-4 shrink-0" />
+                            {agenteLigado ? <p><strong>Agente ligado.</strong> Ele confere as fotos assim que chegam e, depois da entrada paga, aprova identidade e crédito quando tudo bate e a compra está dentro do limite. O que não passa fica aqui em "Para analisar", com o motivo.</p>
+                                : <p><strong>Agente desligado.</strong> Para ligar, crie a variável <code>ANTHROPIC_API_KEY</code> na Vercel com uma chave de console.anthropic.com. Enquanto isso, tudo segue manual.</p>}
+                        </div>
+                    )}
                     {!(cfg.crediario && cfg.crediario.ativo) && (
                         <div className="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300 text-xs p-3 rounded-md">
                             O crediário está <strong>desligado para o público</strong>. Para testar com uma conta de cliente, abra <code>{site}/?crediario=teste</code> no navegador. Ligue em Configurações quando estiver pronto.
@@ -3364,6 +3373,13 @@ const { useState, useEffect, useRef, useContext } = React;
                                             <>
                                                 <div className={sec}>
                                                     <p className={rot}>1. Identidade (fotos)</p>
+                                                    {c.agente && (
+                                                        <div className={`mb-3 rounded-md p-3 text-xs border ${c.agente.recomendacao === 'aprovar' ? 'border-emerald-200 bg-emerald-50 dark:bg-emerald-900/10 dark:border-emerald-900/40' : 'border-amber-200 bg-amber-50 dark:bg-amber-900/10 dark:border-amber-900/40'}`}>
+                                                            <p className="font-semibold flex items-center gap-1.5"><Icon name="bot" className="w-3.5 h-3.5" /> Parecer do agente: {c.agente.recomendacao === 'aprovar' ? 'tudo confere' : 'precisa de você'}</p>
+                                                            {c.agente.motivos && c.agente.motivos.length > 0 && <ul className="list-disc ml-5 mt-1 space-y-0.5">{c.agente.motivos.map(m => <li key={m}>{m}</li>)}</ul>}
+                                                            {c.agente.leitura && <p className="mt-1.5 text-slate-500">Leu: {c.agente.leitura.tipo_documento} · {c.agente.leitura.nome || '—'} · CPF {c.agente.leitura.cpf || '—'} · nasc. {c.agente.leitura.data_nascimento || '—'} · rosto {c.agente.leitura.rosto || '—'}{c.agente.leitura.observacoes ? ` · ${c.agente.leitura.observacoes}` : ''}</p>}
+                                                        </div>
+                                                    )}
                                                     {['pendente', 'reenviar'].includes(c.identidade.status) && <p className="text-sm text-slate-500">{c.identidade.status === 'reenviar' ? `Novas fotos pedidas: ${c.identidade.motivo}. ` : ''}Aguardando o cliente enviar as fotos. </p>}
                                                     {['enviada', 'aprovada', 'reprovada'].includes(c.identidade.status) && (
                                                         !fotos[c.id] ? (
@@ -3504,7 +3520,7 @@ const { useState, useEffect, useRef, useContext } = React;
         }
 
         function AdminDashboard({ produtos, setProdutos, darkMode, logout, recarregarConfig, recarregarBanners }) {
-            const [aba, setAba] = useState('resumo');
+            const [aba, setAba] = useState(() => { try { const v = sessionStorage.getItem('elora_painel'); if (v) { sessionStorage.removeItem('elora_painel'); return v; } } catch (e) {} return 'resumo'; });
             const [pedidosAll, setPedidosAll] = useState([]);
             const [carregandoPedidos, setCarregandoPedidos] = useState(false);
             
@@ -3911,6 +3927,12 @@ const { useState, useEffect, useRef, useContext } = React;
                 return () => unsub();
             }, []);
 
+            // Admin que tocou numa notificação da loja: abre o painel assim que o login carregar
+            useEffect(() => {
+                if (!user || user.role !== 'admin') return;
+                try { if (sessionStorage.getItem('elora_painel')) setView('admin'); } catch (e) {}
+            }, [user && user.uid]);
+
             useEffect(() => { try { localStorage.setItem('elora_cart', JSON.stringify(cart)); } catch (e) {} }, [cart]);
             useEffect(() => { try { localStorage.setItem('elora_dark', darkMode ? '1' : '0'); } catch (e) {} }, [darkMode]);
 
@@ -3926,6 +3948,11 @@ const { useState, useEffect, useRef, useContext } = React;
                     alert(modo === 'teste' ? 'Modo de teste do EloraCred ligado neste navegador.' : 'Modo de teste do EloraCred desligado.');
                     window.history.replaceState({}, '', '/');
                     return;
+                }
+                // Toque na notificação da loja: abre o painel na aba do crediário
+                if (params.get('painel')) {
+                    try { sessionStorage.setItem('elora_painel', 'crediario'); } catch (e) {}
+                    window.history.replaceState({}, '', '/');
                 }
                 // Volta da InfinitePay depois de pagar entrada, parcela ou restante do crediário
                 if ((nsu && nsu.startsWith('CRD-')) || modo === '1') {

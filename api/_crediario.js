@@ -253,6 +253,11 @@ export async function registrarPagamentoCrediario(info, { order_nsu, transaction
     const { avisarCliente } = await import('./_avisoCliente.js');
     await avisarCliente(c, { titulo: 'Entrada recebida', texto: `Recebemos a entrada de ${brl(dadosPag.valorPago)} do EloraCred ${c.codigo}. Agora conferimos suas fotos e analisamos o crédito. Avisamos você assim que tivermos a resposta.`, tag: `crd-${info.id}` });
     const comFotos = c.identidade && c.identidade.status === 'enviada';
+    const ag = await import('./_agente.js');
+    if (ag.agenteAtivo() && comFotos) {
+      await ag.emSegundoPlano(ag.rodarAgente(info.id));
+      return resultado;
+    }
     await notificarTexto(`🧾 *Crediário ${c.codigo} para analisar*\nEntrada paga: ${brl(dadosPag.valorPago)}\nCliente: ${c.cliente.nome}\nWhatsApp: ${c.cliente.telefone}\n\n${comFotos ? '📸 Fotos do documento já enviadas: confira no painel → Crediário (prometemos resposta em até 10 minutos). Depois, consulte o CPF.' : 'Aguardando o cliente enviar as fotos do documento e a selfie.'}`, `Crediário ${c.codigo} para analisar`);
   } else if (resultado === 'parcela') {
     const { avisarCliente } = await import('./_avisoCliente.js');

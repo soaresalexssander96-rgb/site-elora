@@ -7,6 +7,7 @@ import { criarLinkPagamento, verificarPagamento } from './_infinite.js';
 import { lerConfig } from './_cupons.js';
 import { asaasAtivo, pagamentosPorReferencia, STATUS_PAGO_ASAAS, criarCobrancaAsaas, pixQrCodeAsaas } from './_asaas.js';
 import { avisarCliente, chavesVapid, idInscricao, emailConfigurado } from './_avisoCliente.js';
+import { agenteAtivo, emSegundoPlano, rodarAgente, aprovarCredito } from './_agente.js';
 import { processarPagamentoAsaas } from './webhook-asaas.js';
 import { notificarTexto, notificarVenda } from './_notificar.js';
 import {
@@ -302,6 +303,7 @@ const ACOES = {
         // Entrada só por PIX, com QR Code e copia e cola mostrados dentro do site
         const pix = await criarPixEntrada(c);
         await ref.update({ status: 'Aguardando entrada', entrada: { ...c.entrada, ...pix }, identidade, historico });
+        emSegundoPlano(rodarAgente(body.id));
         return { ok: true, pix: true };
       }
       const url = await criarLinkPagamento({
@@ -312,6 +314,7 @@ const ACOES = {
       return { ok: true, url };
     }
     await ref.update({ identidade, historico });
+    if (agenteAtivo()) { emSegundoPlano(rodarAgente(body.id)); return { ok: true }; }
     await notificarTexto(`📸 *Fotos para conferir* — EloraCred ${c.codigo}\nCliente: ${c.cliente.nome}\n\nConfira no painel → Crediário (prometemos resposta em até 10 minutos).`, `Fotos para conferir ${c.codigo}`);
     return { ok: true };
   },
@@ -466,7 +469,7 @@ const ACOES = {
     for (const x of s.docs) { const d = { id: x.id, ...x.data() }; (porCpf[d.cpf] = porCpf[d.cpf] || []).push(d); }
     const limites = {};
     for (const cpf of Object.keys(porCpf)) limites[cpf] = await calcularLimite(cpf, cfg, porCpf[cpf]);
-    return { crediarios: lista.slice(0, 400).map(c => ({ ...c, limiteCliente: limites[c.cpf] || null })) };
+    return { agenteAtivo: agenteAtivo(), crediarios: lista.slice(0, 400).map(c => ({ ...c, limiteCliente: limites[c.cpf] || null })) };
   },
 
   async 'admin-atualizar'({ body }) {
@@ -496,6 +499,7 @@ const ACOES = {
     if (typeof body.obs === 'string') m.obsInterna = body.obs.slice(0, 2000);
     if (h.length) m.historico = [...(c.historico || []), ...h.map(o => ({ em: agora(), o }))];
     await ref.update(m);
+    if (agenteAtivo() && m.identidade && m.identidade.status === 'aprovada' && c.status === 'Em análise') emSegundoPlano(aprovarCredito(body.id));
     if (m.identidade && m.identidade.status === 'reenviar') {
       await avisarCliente(c, { titulo: 'Precisamos de novas fotos', texto: `Para continuar o EloraCred ${c.codigo}, envie as fotos de novo.\n\nO que corrigir: ${m.identidade.motivo}`, botao: 'Enviar novas fotos', tag: `crd-${body.id}` });
     } else if (m.identidade && m.identidade.status === 'aprovada') {
