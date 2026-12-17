@@ -533,23 +533,63 @@ const { useState, useEffect, useRef, useContext } = React;
         }
 
         // CARTÃO DE PRODUTO AGORA RECEBE isFav E onToggleFav DE FORA
-        // Faixa de destaque do EloraCred na página inicial
-        function FaixaEloraCred({ onSaibaMais, logado }) {
-            const cfg = useContext(ConfigLoja);
-            if (!crediarioVisivel(cfg)) return null;
-            const cr = cfg.crediario || CREDIARIO_PADRAO;
+        // ===== Banner do EloraCred (desenhado em código, no visual da marca: azul-noite, estrelas e dourado) =====
+        const ESTRELAS_SVG = (() => {
+            let s = 7, r = () => (s = (s * 9301 + 49297) % 233280) / 233280;
+            let c = '';
+            for (let i = 0; i < 160; i++) c += `<circle cx="${(r() * 1600).toFixed(0)}" cy="${(r() * 900).toFixed(0)}" r="${(r() * 1.3 + 0.3).toFixed(2)}" fill="#fff" opacity="${(r() * 0.6 + 0.25).toFixed(2)}"/>`;
+            for (let i = 0; i < 14; i++) {
+                const x = (r() * 1600).toFixed(0), y = (r() * 900).toFixed(0), k = (r() * 7 + 5).toFixed(1);
+                c += `<g transform="translate(${x} ${y})" opacity="0.9"><circle r="${k * 0.9}" fill="url(#b)"/><path d="M0 -${k}L${k * 0.18} 0 0 ${k} -${k * 0.18} 0Z M-${k} 0 0 ${k * 0.18} ${k} 0 0 -${k * 0.18}Z" fill="#f8e7a8"/></g>`;
+            }
+            const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice"><defs><radialGradient id="b"><stop offset="0" stop-color="#f8e7a8" stop-opacity=".55"/><stop offset="1" stop-color="#f8e7a8" stop-opacity="0"/></radialGradient></defs>${c}</svg>`;
+            return `url("data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}")`;
+        })();
+        // Arabesco dourado dos cantos
+        function CantoArabesco({ className, girar }) {
             return (
-                <section className="bg-gradient-to-r from-[#0A1128] to-[#1b2550] text-white">
-                    <div className="max-w-7xl mx-auto px-4 py-5 sm:py-6 flex flex-col sm:flex-row items-center gap-3 sm:gap-6 text-center sm:text-left">
-                        <span className="w-11 h-11 rounded-full bg-elora-gold/15 flex items-center justify-center shrink-0"><Icon name="calendar-check" className="w-5 h-5 text-elora-gold" /></span>
-                        <div className="flex-1">
-                            <p className="text-[10px] uppercase tracking-[0.3em] text-elora-gold font-bold">EloraCred</p>
-                            <p className="font-serif text-lg sm:text-xl mt-0.5">{brl(cr.limitePadrao ?? 300)} pré-aprovado para você</p>
-                            <p className="text-xs text-white/70 mt-0.5">Entrada no PIX + até {cr.maxParcelas}x sem juros, sem cartão de crédito. Sujeito a análise.</p>
-                        </div>
-                        <button type="button" onClick={onSaibaMais} className="border border-elora-gold text-elora-gold hover:bg-elora-gold hover:text-white px-5 py-2.5 rounded-md text-[11px] font-bold uppercase tracking-widest transition-colors whitespace-nowrap">{logado ? 'Ver meu limite' : 'Criar conta e usar'}</button>
+                <svg viewBox="0 0 200 200" className={className} style={{ transform: girar }} aria-hidden="true">
+                    <g fill="none" stroke="url(#ouroCanto)" strokeWidth="2.2" strokeLinecap="round">
+                        <path d="M8 120 C8 60 40 18 104 10" />
+                        <path d="M24 96 C30 58 58 32 98 28 C78 40 72 58 84 70 C96 82 116 70 110 52" />
+                        <path d="M10 150 C22 128 22 112 14 100" />
+                        <path d="M150 10 C128 22 112 22 100 14" />
+                        <path d="M52 52 C44 72 52 92 70 96" />
+                        <path d="M40 132 C56 120 60 102 48 90" />
+                        <path d="M132 40 C120 56 102 60 90 48" />
+                    </g>
+                    <g fill="url(#ouroCanto)"><circle cx="104" cy="10" r="3.5" /><circle cx="8" cy="120" r="3.5" /><path d="M60 60 l6 -10 l6 10 l-6 10z" /></g>
+                    <defs><linearGradient id="ouroCanto" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#f6e7b0" /><stop offset=".5" stopColor="#d4af37" /><stop offset="1" stopColor="#9c7a1e" /></linearGradient></defs>
+                </svg>
+            );
+        }
+        function SlideEloraCred({ ativo, logado, onClick }) {
+            const cfg = useContext(ConfigLoja);
+            const cr = cfg.crediario || CREDIARIO_PADRAO;
+            const ouro = { backgroundImage: 'linear-gradient(180deg,#fbf0c4 0%,#e6c25a 38%,#c9a032 62%,#f3df95 100%)', WebkitBackgroundClip: 'text', backgroundClip: 'text', color: 'transparent' };
+            return (
+                <div className="relative w-full h-full flex-shrink-0 flex items-center justify-center overflow-hidden" aria-hidden={!ativo} style={{ background: 'radial-gradient(ellipse at 50% 40%, #1d2b63 0%, #0f1a45 45%, #070d26 100%)' }}>
+                    <div className="absolute inset-0 opacity-90" style={{ backgroundImage: ESTRELAS_SVG, backgroundSize: 'cover', backgroundPosition: 'center' }}></div>
+                    <div className="absolute inset-0" style={{ background: 'radial-gradient(circle at 50% 42%, rgba(212,175,55,.16), transparent 55%)' }}></div>
+                    <CantoArabesco className="absolute top-3 left-3 w-24 h-24 sm:w-44 sm:h-44 opacity-80" />
+                    <CantoArabesco className="absolute top-3 right-3 w-24 h-24 sm:w-44 sm:h-44 opacity-80" girar="scaleX(-1)" />
+                    <CantoArabesco className="absolute bottom-3 left-3 w-24 h-24 sm:w-44 sm:h-44 opacity-80" girar="scaleY(-1)" />
+                    <CantoArabesco className="absolute bottom-3 right-3 w-24 h-24 sm:w-44 sm:h-44 opacity-80" girar="scale(-1,-1)" />
+                    <div className="relative z-10 text-center px-6 max-w-3xl">
+                        <p className="text-[10px] sm:text-xs tracking-[0.5em] font-semibold mb-3 sm:mb-4" style={ouro}>ELORA PARFUMS APRESENTA</p>
+                        <h2 className="font-serif text-6xl sm:text-8xl md:text-9xl leading-none drop-shadow-[0_4px_24px_rgba(212,175,55,.35)]" style={ouro}>EloraCred</h2>
+                        <svg viewBox="0 0 320 24" className="w-56 sm:w-80 mx-auto my-4 sm:my-6" aria-hidden="true">
+                            <g stroke="#d4af37" strokeWidth="1.5" fill="none"><path d="M0 12 H120" /><path d="M200 12 H320" /><path d="M120 12 C132 2 146 2 152 12 C146 22 132 22 120 12" /><path d="M200 12 C188 2 174 2 168 12 C174 22 188 22 200 12" /></g>
+                            <path d="M160 2 l8 10 l-8 10 l-8 -10z" fill="#e6c25a" />
+                        </svg>
+                        <p className="font-serif text-2xl sm:text-4xl text-white">{brl(cr.limitePadrao ?? 300)} <span style={ouro}>pré-aprovado</span> para você</p>
+                        <p className="text-xs sm:text-base text-white/75 mt-2 sm:mt-3">Entrada no PIX + até {cr.maxParcelas}x no crediário · sem cartão de crédito</p>
+                        <button type="button" onClick={onClick} tabIndex={ativo ? 0 : -1} className="mt-6 sm:mt-8 bg-gradient-to-r from-[#c9a032] via-[#e6c25a] to-[#c9a032] text-[#0a1128] px-7 sm:px-10 py-3.5 sm:py-4 text-xs font-bold uppercase tracking-widest rounded-md shadow-[0_10px_30px_rgba(212,175,55,.35)] hover:brightness-110 transition">
+                            {logado ? 'Ver meu limite' : 'Criar conta e ver meu limite'}
+                        </button>
+                        <p className="text-[10px] text-white/45 mt-3">Sujeito à confirmação de identidade e análise de crédito.</p>
                     </div>
-                </section>
+                </div>
             );
         }
 
@@ -937,9 +977,9 @@ const { useState, useEffect, useRef, useContext } = React;
             );
         }
 
-        function AuthModal({ onClose, onSuccess, mensagemExtra, darkMode }) {
+        function AuthModal({ onClose, onSuccess, mensagemExtra, darkMode, modoInicial }) {
             const [verSenha, setVerSenha] = useState(false);
-            const [viewMode, setViewMode] = useState('login'); 
+            const [viewMode, setViewMode] = useState(modoInicial || 'login'); 
             const [loading, setLoading] = useState(false);
             const [formData, setFormData] = useState({ nome: '', email: '', telefone: '', cpf: '', senha: '', confirmarSenha: '' });
             const [aceiteTermos, setAceiteTermos] = useState(false);
@@ -3042,8 +3082,9 @@ const { useState, useEffect, useRef, useContext } = React;
             return 'No ar';
         };
 
-        function HeroCarrossel({ banners, onQuiz, onClicarBanner }) {
-            const slides = [{ id: 'principal' }].concat(banners);
+        function HeroCarrossel({ banners, onQuiz, onClicarBanner, logado, onEloraCred }) {
+            const cfgCar = useContext(ConfigLoja);
+            const slides = [{ id: 'principal' }].concat(crediarioVisivel(cfgCar) ? [{ id: 'eloracred' }] : [], banners);
             const [atual, setAtual] = useState(0);
             const [pausado, setPausado] = useState(false);
             const toque = useRef(null);
@@ -3067,7 +3108,9 @@ const { useState, useEffect, useRef, useContext } = React;
             return (
                 <section className="relative h-[65vh] sm:h-[80vh] w-full overflow-hidden bg-slate-950" onTouchStart={inicioToque} onTouchEnd={fimToque} onTouchCancel={() => setPausado(false)} aria-roledescription="carrossel">
                     <div className="flex h-full transition-transform duration-700 ease-out" style={{ transform: `translateX(-${atual * 100}%)` }}>
-                        {slides.map((b, i) => b.id === 'principal' ? (
+                        {slides.map((b, i) => b.id === 'eloracred' ? (
+                            <SlideEloraCred key="eloracred" ativo={atual === i} logado={logado} onClick={onEloraCred} />
+                        ) : b.id === 'principal' ? (
                             <div key="principal" className="relative w-full h-full flex-shrink-0 flex items-center justify-center" aria-hidden={atual !== i}>
                                 <img src="./banner-promo.jpeg" fetchpriority="high" decoding="async" alt="Perfumes árabes Elora Parfums" className="absolute inset-0 w-full h-full object-cover z-0 opacity-80" />
                                 <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/40 to-transparent z-10"></div>
@@ -3916,6 +3959,7 @@ const { useState, useEffect, useRef, useContext } = React;
             const [view, setView] = useState('store'); 
             const [quizOpen, setQuizOpen] = useState(false);
             const [authModalOpen, setAuthModalOpen] = useState(false);
+            const [authModo, setAuthModo] = useState('login');
             const [authNotice, setAuthNotice] = useState('');
             const [produtos, setProdutos] = useState([]); 
             
@@ -4130,13 +4174,15 @@ const { useState, useEffect, useRef, useContext } = React;
                 setView('store');
             };
 
+            const abrirContaDepoisDoLogin = useRef(false);
             const handleAuthSuccess = (loggedUser) => {
                 setUser(loggedUser);
                 setAuthModalOpen(false);
                 setAuthNotice('');
                 if (loggedUser && loggedUser.role === 'admin') setView('admin');
                 else if (cart.length > 0) { setView('checkout'); window.scrollTo(0,0); }
-                else setView('account');
+                else if (abrirContaDepoisDoLogin.current) { abrirContaDepoisDoLogin.current = false; setView('account'); window.scrollTo(0, 0); }
+                else { setView('store'); window.scrollTo(0, 0); }
             };
 
             const clicarBanner = (b) => {
@@ -4278,8 +4324,7 @@ const { useState, useEffect, useRef, useContext } = React;
 
                         {view === 'store' && (
                             <div className="animate-fade-in">
-                                <HeroCarrossel banners={banners} onQuiz={() => setQuizOpen(true)} onClicarBanner={clicarBanner} />
-                                <FaixaEloraCred onSaibaMais={() => { if (user) { setView('account'); window.scrollTo(0, 0); } else { setAuthNotice('Crie sua conta para ver seu limite do EloraCred.'); setAuthModalOpen(true); } }} logado={!!user} />
+                                <HeroCarrossel banners={banners} onQuiz={() => setQuizOpen(true)} onClicarBanner={clicarBanner} logado={!!user} onEloraCred={() => { if (user) { setView('account'); window.scrollTo(0, 0); } else { abrirContaDepoisDoLogin.current = true; setAuthNotice('Crie sua conta grátis para ver seu limite do EloraCred. Já tem conta? Toque em "Entrar" lá embaixo.'); setAuthModo('register'); setAuthModalOpen(true); } }} />
 
                                 <section id="catalogo" className="max-w-7xl mx-auto px-4 py-12 sm:py-20 scroll-mt-24">
                                     <div className="mb-12 flex flex-col items-center">
@@ -4349,7 +4394,7 @@ const { useState, useEffect, useRef, useContext } = React;
                     <CartSidebar isOpen={cartOpen} onClose={() => setCartOpen(false)} cart={cart} removeFromCart={removeFromCart} alterarQtd={alterarQtd} onCheckout={iniciarCheckout} darkMode={darkMode} />
                     {produtoSelecionado && <ProductModal produto={produtoSelecionado} todosProdutos={produtos} onSwitchProduct={setProdutoSelecionado} onClose={() => setProdutoSelecionado(null)} onAddToCart={addToCart} onBuyNow={handleBuyNow} darkMode={darkMode} />}
                     {quizOpen && <QuizModal onClose={() => setQuizOpen(false)} produtos={produtos} onAddToCart={(p) => { setQuizOpen(false); addToCart(p); }} onVerProduto={(p) => { setQuizOpen(false); setProdutoSelecionado(p); }} darkMode={darkMode} />}
-                    {authModalOpen && <AuthModal onClose={() => setAuthModalOpen(false)} onSuccess={handleAuthSuccess} mensagemExtra={authNotice} darkMode={darkMode} />}
+                    {authModalOpen && <AuthModal onClose={() => { setAuthModalOpen(false); setAuthModo('login'); abrirContaDepoisDoLogin.current = false; }} onSuccess={(u) => { setAuthModo('login'); handleAuthSuccess(u); }} mensagemExtra={authNotice} darkMode={darkMode} modoInicial={authModo} />}
                 </div>
                 </ConfigLoja.Provider>
             );
