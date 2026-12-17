@@ -1125,7 +1125,7 @@ const { useState, useEffect, useRef, useContext } = React;
             const cfg = useContext(ConfigLoja);
             const [loading, setLoading] = useState(false);
             const [endereco, setEndereco] = useState({ cep: '', rua: '', numero: '', complemento: '', bairro: '', cidade: '', uf: '' });
-            
+
             const [freteValor, setFreteValor] = useState(0);
             const [freteTipo, setFreteTipo] = useState('');
             const [freteId, setFreteId] = useState('');
@@ -1135,6 +1135,12 @@ const { useState, useEffect, useRef, useContext } = React;
             const [cupomInput, setCupomInput] = useState('');
             const [cupomAtivo, setCupomAtivo] = useState(null);
             const [verificandoCupom, setVerificandoCupom] = useState(false);
+
+            // Checkout em etapas: 1 Entrega, 2 Pagamento, 3 Confirmar (ou dados do crediário)
+            const [etapa, setEtapa] = useState(1);
+            const [aviso, setAviso] = useState('');
+            const [resumoAberto, setResumoAberto] = useState(false);
+            const digitouCep = useRef(false);
 
             const totalProdutos = totalCarrinho(cart);
 
@@ -1153,26 +1159,44 @@ const { useState, useEffect, useRef, useContext } = React;
             const descontoCupom = cupomAtivo ? (Number(cupomAtivo.descontoProdutos) || 0) : 0;
             const descontoFrete = (cupomAtivo && cupomAtivo.freteGratis) ? freteValor : 0;
             const totalComFrete = Math.round((totalProdutos - descontoCupom + freteValor - descontoFrete) * 100) / 100;
-            
-            const handleChange = (e) => {
-                setEndereco({ ...endereco, [e.target.name]: e.target.value });
-                if (e.target.name === 'cep') { setFreteOpcoes([]); setFreteValor(0); setFreteTipo(''); setFreteId(''); }
-            };
+            const viaCrediario = forma === 'crediario' && mostraCrediario;
+            const abaixoMinimo = totalComFrete < cr.valorMinimo;
+            const totalAPagar = comAsaas && forma === 'pix' ? precoPix(totalComFrete, cfg) : totalComFrete;
 
-            const calcularFreteViaCep = async () => {
-                const cepLimpo = endereco.cep.replace(/\D/g, '');
+            // Navegação entre etapas (o botão "voltar" do celular volta uma etapa)
+            const irEtapa = (n) => {
+                setAviso(''); setEtapa(n);
+                try { window.history.pushState({ etapaCheckout: n }, '', window.location.href); } catch (e) {}
+                window.scrollTo(0, 0);
+            };
+            const voltarPara = (n) => {
+                setAviso('');
+                if (n < 1) return voltarParaLoja();
+                if (n < etapa) window.history.go(n - etapa);
+            };
+            useEffect(() => {
+                const antes = window.history.scrollRestoration;
+                try { window.history.scrollRestoration = 'manual'; } catch (e) {}
+                const onPop = (e) => { setEtapa((e.state && e.state.etapaCheckout) || 1); setAviso(''); setTimeout(() => window.scrollTo(0, 0), 0); };
+                window.addEventListener('popstate', onPop);
+                return () => { window.removeEventListener('popstate', onPop); try { window.history.scrollRestoration = antes || 'auto'; } catch (e) {} };
+            }, []);
+            const reiniciarFrete = () => { setFreteOpcoes([]); setFreteValor(0); setFreteId(''); setFreteTipo(''); setEtapa(1); window.scrollTo(0, 0); };
+
+            const calcularFreteViaCep = async (cepInformado) => {
+                const cepLimpo = String(cepInformado != null ? cepInformado : endereco.cep).replace(/\D/g, '');
                 if (cepLimpo.length !== 8) {
-                    alert("Digite um CEP válido com 8 dígitos (Apenas números).");
+                    setAviso("Digite um CEP válido com 8 dígitos.");
                     return;
                 }
-                
+                setAviso('');
                 setBuscandoFrete(true);
                 try {
                     const response = await fetch(`https://viacep.com.br/ws/${cepLimpo}/json/`);
                     const data = await response.json();
-                    
+
                     if (data.erro) {
-                        alert("CEP não encontrado.");
+                        setAviso("CEP não encontrado. Confira os números.");
                         setBuscandoFrete(false);
                         return;
                     }
@@ -1186,19 +1210,55 @@ const { useState, useEffect, useRef, useContext } = React;
                     });
                     const cot = await r.json().catch(() => ({}));
                     if (!r.ok || !Array.isArray(cot.opcoes) || !cot.opcoes.length) {
-                        alert(cot.erro || "Não foi possível calcular o frete agora. Tente novamente em instantes.");
+                        setAviso(cot.erro || "Não foi possível calcular o frete agora. Tente novamente em instantes.");
                         setBuscandoFrete(false);
                         return;
                     }
-                    setFreteOpcoes(cot.opcoes.map(o => ({ id: o.id, tipo: o.nome, prazo: o.prazo, valor: o.valor })));
+                    const opcoes = cot.opcoes.map(o => ({ id: o.id, tipo: o.nome, prazo: o.prazo, valor: o.valor }));
+                    setFreteOpcoes(opcoes);
                     if (cot.gateway) setGateway(cot.gateway);
-                    setFreteValor(0); setFreteTipo(''); setFreteId('');
+                    // Uma opção só: já fica escolhida
+                    if (opcoes.length === 1) { setFreteValor(opcoes[0].valor); setFreteTipo(opcoes[0].tipo); setFreteId(opcoes[0].id); }
+                    else { setFreteValor(0); setFreteTipo(''); setFreteId(''); }
 
                 } catch (error) {
-                    alert("Erro de conexão ao buscar o CEP.");
+                    setAviso("Erro de conexão ao buscar o CEP. Tente de novo.");
                 }
                 setBuscandoFrete(false);
             };
+
+            const handleChange = (e) => {
+                const { name } = e.target;
+                let value = e.target.value;
+                if (name === 'cep') {
+                    digitouCep.current = true;
+                    const d = value.replace(/\D/g, '').slice(0, 8);
+                    value = d.length > 5 ? `${d.slice(0, 5)}-${d.slice(5)}` : d;
+                    setFreteOpcoes([]); setFreteValor(0); setFreteTipo(''); setFreteId('');
+                    if (d.length === 8) calcularFreteViaCep(d);
+                }
+                if (name === 'uf') value = value.toUpperCase();
+                setEndereco(prev => ({ ...prev, [name]: value }));
+            };
+
+            // Preenche com o endereço do último pedido e já calcula o frete
+            useEffect(() => {
+                let ativo = true;
+                (async () => {
+                    try {
+                        const { db, collection, query, where, getDocs } = await getFb();
+                        const snap = await getDocs(query(collection(db, 'pedidos'), where('uid', '==', user.uid)));
+                        const ultimo = snap.docs.map(d => d.data()).filter(p => p.cliente && p.cliente.cep && p.cliente.rua)
+                            .sort((a, b) => String(b.dataCriacao || '').localeCompare(String(a.dataCriacao || '')))[0];
+                        if (!ativo || !ultimo || digitouCep.current) return;
+                        const c = ultimo.cliente;
+                        const end = { cep: c.cep || '', rua: c.rua || '', numero: c.numero || '', complemento: c.complemento || '', bairro: c.bairro || '', cidade: c.cidade || '', uf: c.uf || '' };
+                        setEndereco(end);
+                        calcularFreteViaCep(end.cep);
+                    } catch (e) {}
+                })();
+                return () => { ativo = false; };
+            }, [user && user.uid]);
 
             const aplicarCupom = async () => {
                 const codigo = cupomInput.toUpperCase().trim();
@@ -1227,20 +1287,28 @@ const { useState, useEffect, useRef, useContext } = React;
                 setVerificandoCupom(false);
             };
 
-            const processarPedido = async (e) => {
-                e.preventDefault();
-                if (freteValor === 0) {
-                    alert(freteOpcoes.length > 0 ? "Por favor, selecione uma opção de frete antes de continuar." : "Digite seu CEP e clique em Calcular para escolher o frete.");
-                    return;
-                }
+            const avancarEntrega = () => {
+                if (!freteId) { setAviso(freteOpcoes.length ? 'Escolha uma opção de frete.' : 'Digite seu CEP para calcular o frete.'); return; }
+                const falta = [['rua', 'a rua'], ['numero', 'o número'], ['bairro', 'o bairro'], ['cidade', 'a cidade'], ['uf', 'o estado']].find(([k]) => !String(endereco[k] || '').trim());
+                if (falta) { setAviso(`Preencha ${falta[1]} do endereço.`); return; }
+                irEtapa(2);
+            };
 
-                const viaCrediario = forma === 'crediario' && mostraCrediario;
+            const avancarPagamento = () => {
+                if (viaCrediario && abaixoMinimo) { setAviso(`O Crediário Elora vale para compras a partir de ${brl(cr.valorMinimo)}.`); return; }
+                irEtapa(3);
+            };
+
+            const processarPedido = async () => {
+                if (!freteId) { reiniciarFrete(); setAviso('Escolha o frete antes de continuar.'); return; }
+
                 if (viaCrediario) {
-                    if (totalComFrete < cr.valorMinimo) { alert(`O Crediário Elora vale para compras a partir de ${brl(cr.valorMinimo)}.`); return; }
-                    if (!cred.nascimento) { alert('Informe sua data de nascimento.'); return; }
-                    if (!cred.renda) { alert('Informe sua faixa de renda.'); return; }
-                    if (!cred.autoriza || !cred.aceita) { alert('Para usar o crediário, autorize a consulta e aceite as condições.'); return; }
+                    if (abaixoMinimo) { setAviso(`O Crediário Elora vale para compras a partir de ${brl(cr.valorMinimo)}.`); return; }
+                    if (!cred.nascimento) { setAviso('Informe sua data de nascimento.'); return; }
+                    if (!cred.renda) { setAviso('Informe sua faixa de renda.'); return; }
+                    if (!cred.autoriza || !cred.aceita) { setAviso('Para usar o crediário, marque as duas caixas: a autorização da consulta e o aceite das condições.'); return; }
                 }
+                setAviso('');
 
                 setLoading(true);
                 const orderNsu = "ELORA-" + Date.now();
@@ -1261,7 +1329,7 @@ const { useState, useEffect, useRef, useContext } = React;
                     pedidoId = ref.id;
                 } catch (err) {
                     console.error("Erro no Firebase", err);
-                    alert("Não foi possível registrar seu pedido. Verifique sua conexão e tente novamente.");
+                    setAviso("Não foi possível registrar seu pedido. Verifique sua conexão e tente novamente.");
                     setLoading(false);
                     return;
                 }
@@ -1274,10 +1342,10 @@ const { useState, useEffect, useRef, useContext } = React;
                             autorizaConsulta: cred.autoriza, aceitaCondicoes: cred.aceita, teste: crediarioEmTeste()
                         });
                         if (d.id) { window.location.href = '/?crediario=1&novo=1'; return; }
-                        alert('Não foi possível iniciar o crediário. Tente novamente.');
+                        setAviso('Não foi possível iniciar o crediário. Tente novamente.');
                     } catch (e) {
-                        alert(e.message);
-                        if (e.status === 409 && /frete/i.test(e.message)) { setFreteOpcoes([]); setFreteValor(0); setFreteId(''); setFreteTipo(''); }
+                        setAviso(e.message);
+                        if (e.status === 409 && /frete/i.test(e.message)) reiniciarFrete();
                         if (e.dados && e.dados.cupomInvalido) { setCupomAtivo(null); setCupomInput(''); }
                     }
                     try { const { db, doc, updateDoc } = await getFb(); await updateDoc(doc(db, 'pedidos', pedidoId), { status: 'Cancelado', motivoCancelamento: 'Crediário não iniciado' }); } catch (e) {}
@@ -1299,149 +1367,293 @@ const { useState, useEffect, useRef, useContext } = React;
                     if (resposta.ok && dados.url) {
                         window.location.href = dados.url;
                     } else {
-                        alert(dados.erro || "Não foi possível abrir o pagamento. Tente novamente.");
-                        if (resposta.status === 409) { setFreteOpcoes([]); setFreteValor(0); setFreteId(''); setFreteTipo(''); }
+                        setAviso(dados.erro || "Não foi possível abrir o pagamento. Tente novamente.");
+                        if (resposta.status === 409) reiniciarFrete();
                         if (dados.cupomInvalido) { setCupomAtivo(null); setCupomInput(''); }
                         setLoading(false);
                     }
                 } catch (erro) {
                     console.error(erro);
-                    alert("Erro ao tentar abrir a plataforma de pagamento.");
+                    setAviso("Erro ao tentar abrir a plataforma de pagamento. Tente novamente.");
                     setLoading(false);
                 }
             };
 
+            const enviar = (e) => {
+                e.preventDefault();
+                if (loading) return;
+                if (etapa === 1) return avancarEntrega();
+                if (etapa === 2) return avancarPagamento();
+                processarPedido();
+            };
+
+            // Estilos
+            const caixa = `${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-100'} border p-5 sm:p-8 shadow-xl rounded-xl`;
+            const campo = `w-full ${darkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-slate-50 border-slate-200'} border p-3 text-base sm:text-sm outline-none focus:border-elora-gold rounded-md`;
+            const rotulo = 'block text-[10px] text-slate-400 uppercase tracking-widest mb-1 font-semibold';
+            const opcaoCls = (ativa) => `flex items-start gap-3 p-4 border rounded-lg cursor-pointer transition-colors ${ativa ? 'border-elora-gold bg-elora-gold/5' : 'border-slate-200 dark:border-slate-700'}`;
+            const ETAPAS = ['Entrega', 'Pagamento', viaCrediario ? 'Seus dados' : 'Confirmar'];
+            const nomeForma = viaCrediario ? 'Crediário Elora' : forma === 'pix' ? 'PIX' : forma === 'cartao' ? (parcCartao > 1 ? `Cartão em ${parcCartao}x de ${brl(totalComFrete / parcCartao)}` : 'Cartão de crédito à vista') : 'PIX ou cartão (InfinitePay)';
+            const enderecoTexto = `${endereco.rua}, ${endereco.numero}${endereco.complemento ? ' - ' + endereco.complemento : ''} · ${endereco.bairro}, ${endereco.cidade}/${endereco.uf} · CEP ${endereco.cep}`;
+            const mostraEndereco = freteOpcoes.length > 0 || !!endereco.rua;
+
+            const caixaCupom = (
+                <div>
+                    <label className="block text-[10px] text-slate-500 uppercase tracking-widest mb-2 font-semibold">Tem um cupom de desconto?</label>
+                    <div className="flex gap-2">
+                        <input value={cupomInput} onChange={(e) => setCupomInput(e.target.value)} disabled={cupomAtivo !== null} className={`flex-1 min-w-0 ${darkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-white border-slate-300'} border p-3 text-base sm:text-sm outline-none focus:border-elora-gold rounded-md uppercase`} placeholder="Digite seu cupom" onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); aplicarCupom(); } }} />
+                        {!cupomAtivo ? (
+                            <button type="button" onClick={aplicarCupom} disabled={verificandoCupom} className="bg-slate-800 dark:bg-slate-700 text-white px-4 py-3 rounded-md text-xs font-bold uppercase tracking-widest hover:bg-elora-gold transition-colors whitespace-nowrap">
+                                {verificandoCupom ? 'Aguarde...' : 'Aplicar'}
+                            </button>
+                        ) : (
+                            <button type="button" onClick={() => { setCupomAtivo(null); setCupomInput(''); }} className="bg-red-500 text-white px-4 py-3 rounded-md text-xs font-bold uppercase tracking-widest hover:bg-red-600 transition-colors whitespace-nowrap">
+                                Remover
+                            </button>
+                        )}
+                    </div>
+                </div>
+            );
+
+            const linhasTotais = (
+                <div>
+                    <div className="space-y-2 text-sm">
+                        <div className="flex justify-between text-slate-500"><span>Produtos</span><span>{brl(totalProdutos)}</span></div>
+                        <div className="flex justify-between text-slate-500">
+                            <span>Frete{freteTipo ? ` (${freteTipo})` : ''}</span>
+                            <span className={descontoFrete > 0 ? "line-through text-slate-400" : ""}>{freteId ? brl(freteValor) : 'A calcular'}</span>
+                        </div>
+                        {cupomAtivo && descontoCupom > 0 && (
+                            <div className="flex justify-between text-emerald-500 font-medium"><span>Cupom {cupomAtivo.codigo} ({cupomAtivo.descricao})</span><span>- {brl(descontoCupom)}</span></div>
+                        )}
+                        {cupomAtivo && cupomAtivo.freteGratis && (
+                            <div className="flex justify-between text-emerald-500 font-medium"><span>Cupom {cupomAtivo.codigo} (Frete Grátis)</span><span>{freteValor > 0 ? `- ${brl(descontoFrete)}` : 'ao calcular'}</span></div>
+                        )}
+                    </div>
+                    <div className="flex justify-between font-serif text-2xl sm:text-3xl mt-4 pt-4 border-t border-slate-200 dark:border-slate-800">
+                        <span>Total</span><span className="text-elora-gold">{brl(totalComFrete)}</span>
+                    </div>
+                    {cfg.pixDesconto > 0 && (
+                        <div className="text-right mt-2">
+                            <span className="text-xs text-emerald-600 dark:text-emerald-400 font-medium">{brl(precoPix(totalComFrete, cfg))} à vista no PIX</span>
+                        </div>
+                    )}
+                </div>
+            );
+
+            const listaItens = (
+                <div className="space-y-4">
+                    {cart.map((item) => (
+                        <div key={item.id} className="flex items-center gap-4">
+                            <img src={getImagemPrincipal(item)} loading="lazy" className="w-14 h-14 sm:w-16 sm:h-16 object-cover rounded-md shadow-sm" alt={item.nome} />
+                            <div><p className="font-serif text-sm">{qtdItem(item) > 1 && <span className="text-elora-gold font-sans font-bold mr-1">{qtdItem(item)}x</span>}{item.nome}</p><p className="text-slate-400 font-medium text-xs mt-1">{brl(((Number(item.preco) || 0) * qtdItem(item)))}</p></div>
+                        </div>
+                    ))}
+                </div>
+            );
+
+            const textoBotao = loading ? null
+                : etapa === 1 ? 'Continuar para o pagamento'
+                : etapa === 2 ? (viaCrediario ? 'Continuar' : 'Revisar pedido')
+                : viaCrediario ? 'Continuar: enviar fotos do documento'
+                : comAsaas ? (forma === 'pix' ? `Pagar ${brl(totalAPagar)} no PIX` : `Pagar ${brl(totalComFrete)} no cartão`)
+                : 'Pagar via InfinitePay';
+
             return (
-                <div className="max-w-7xl mx-auto px-4 py-8 lg:py-16 grid grid-cols-1 lg:grid-cols-2 gap-10 lg:gap-16 animate-fade-in">
+                <div className="max-w-7xl mx-auto px-4 py-6 lg:py-16 grid grid-cols-1 lg:grid-cols-2 gap-10 lg:gap-16 animate-fade-in">
                     <div>
-                        <button onClick={voltarParaLoja} className="flex items-center gap-2 text-slate-400 hover:text-elora-gold mb-6 text-xs uppercase tracking-widest font-semibold transition-colors"><Icon name="arrow-left" className="w-4 h-4" /> Voltar ao Carrinho</button>
-                        <form onSubmit={processarPedido} className="space-y-6">
-                            <div className={`${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-100'} border p-6 sm:p-8 shadow-xl rounded-xl`}>
-                                <h3 className="text-xl font-serif mb-6 flex items-center gap-3"><Icon name="map-pin" className="text-elora-gold w-5 h-5" /> Endereço e Entrega</h3>
-                                
-                                <div className="bg-slate-50 dark:bg-slate-800/50 p-4 rounded-lg border border-slate-200 dark:border-slate-700 mb-6">
-                                    <label className="block text-[10px] text-slate-500 uppercase tracking-widest mb-2 font-semibold">Calcular Frete Automático</label>
+                        <button type="button" onClick={() => voltarPara(etapa - 1)} className="flex items-center gap-2 text-slate-400 hover:text-elora-gold mb-5 text-xs uppercase tracking-widest font-semibold transition-colors"><Icon name="arrow-left" className="w-4 h-4" /> {etapa === 1 ? 'Voltar ao carrinho' : `Voltar para ${ETAPAS[etapa - 2].toLowerCase()}`}</button>
+
+                        <ol className="flex items-center gap-2 mb-6">
+                            {ETAPAS.map((nome, i) => {
+                                const n = i + 1, feito = n < etapa, atual = n === etapa;
+                                return (
+                                    <li key={n} className={`flex items-center gap-2 ${n < ETAPAS.length ? 'flex-1' : ''}`}>
+                                        <button type="button" disabled={!feito} onClick={() => voltarPara(n)} className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold shrink-0 transition-colors ${feito || atual ? 'bg-elora-gold text-white' : 'bg-slate-200 dark:bg-slate-800 text-slate-500'}`}>{feito ? <Icon name="check" className="w-4 h-4" /> : n}</button>
+                                        <span className={`text-[11px] uppercase tracking-widest font-semibold whitespace-nowrap ${atual ? '' : 'hidden sm:inline text-slate-400'}`}>{nome}</span>
+                                        {n < ETAPAS.length && <span className={`flex-1 h-px min-w-[12px] ${feito ? 'bg-elora-gold' : 'bg-slate-200 dark:bg-slate-800'}`}></span>}
+                                    </li>
+                                );
+                            })}
+                        </ol>
+
+                        {/* Resumo compacto no celular */}
+                        <div className={`lg:hidden mb-5 border rounded-xl ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-100'} shadow`}>
+                            <button type="button" onClick={() => setResumoAberto(v => !v)} className="w-full flex items-center justify-between px-4 py-3 text-sm">
+                                <span className="flex items-center gap-2 text-slate-500"><Icon name="shopping-bag" className="w-4 h-4 text-elora-gold" /> {totalItens(cart)} {totalItens(cart) === 1 ? 'item' : 'itens'} · {resumoAberto ? 'ocultar' : 'ver resumo'}</span>
+                                <span className="font-bold text-elora-gold">{brl(totalComFrete)}</span>
+                            </button>
+                            {resumoAberto && <div className="px-4 pb-4 pt-2 border-t border-slate-100 dark:border-slate-800 space-y-4 animate-fade-in">{listaItens}{linhasTotais}</div>}
+                        </div>
+
+                        <form onSubmit={enviar} className="space-y-5" noValidate>
+                            {etapa === 1 && (
+                                <div className={`${caixa} animate-fade-in`}>
+                                    <h3 className="text-xl font-serif mb-5 flex items-center gap-3"><Icon name="map-pin" className="text-elora-gold w-5 h-5" /> Onde entregamos?</h3>
+                                    <label className={rotulo}>CEP</label>
                                     <div className="flex gap-2">
-                                        <input name="cep" value={endereco.cep} onChange={handleChange} maxLength="9" className={`flex-1 ${darkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-white border-slate-300'} border p-3 text-sm outline-none focus:border-elora-gold rounded-md`} placeholder="Digite seu CEP (Somente números)" />
-                                        <button type="button" onClick={calcularFreteViaCep} disabled={buscandoFrete} className="bg-slate-800 dark:bg-slate-700 text-white px-4 py-3 rounded-md text-xs font-bold uppercase tracking-widest hover:bg-elora-gold transition-colors whitespace-nowrap">
-                                            {buscandoFrete ? 'Calculando...' : 'Calcular'}
+                                        <input name="cep" value={endereco.cep} onChange={handleChange} inputMode="numeric" autoComplete="postal-code" maxLength="9" className={`flex-1 min-w-0 ${campo}`} placeholder="00000-000" />
+                                        <button type="button" onClick={() => calcularFreteViaCep()} disabled={buscandoFrete} className="bg-slate-800 dark:bg-slate-700 text-white px-4 py-3 rounded-md text-xs font-bold uppercase tracking-widest hover:bg-elora-gold transition-colors whitespace-nowrap">
+                                            {buscandoFrete ? <Icon name="loader-2" className="w-4 h-4 animate-spin" /> : 'Calcular'}
                                         </button>
                                     </div>
-                                    
+                                    <a href="https://buscacepinter.correios.com.br/" target="_blank" rel="noreferrer" className="inline-block text-[11px] text-slate-400 hover:text-elora-gold mt-2">Não sei meu CEP</a>
+
                                     {freteOpcoes.length > 0 && (
-                                        <div className="mt-4 space-y-2">
+                                        <div className="mt-5 space-y-2 animate-fade-in">
+                                            <p className={rotulo}>Escolha o frete</p>
                                             {freteOpcoes.map((opcao, i) => (
                                                 <label key={opcao.id || i} className={`flex items-center justify-between p-3 border rounded-md cursor-pointer transition-colors ${freteId === opcao.id ? 'border-elora-gold bg-elora-gold/5' : 'border-slate-200 dark:border-slate-700'}`}>
                                                     <div className="flex items-center gap-3">
-                                                        <input type="radio" name="frete" onChange={() => { setFreteValor(opcao.valor); setFreteTipo(opcao.tipo); setFreteId(opcao.id); }} checked={freteId === opcao.id} className="text-elora-gold accent-elora-gold" />
+                                                        <input type="radio" name="frete" onChange={() => { setFreteValor(opcao.valor); setFreteTipo(opcao.tipo); setFreteId(opcao.id); setAviso(''); }} checked={freteId === opcao.id} className="accent-elora-gold" />
                                                         <div>
                                                             <p className="text-sm font-semibold dark:text-white">{opcao.tipo}</p>
                                                             <p className="text-[10px] text-slate-500 uppercase">{opcao.prazo}</p>
                                                         </div>
                                                     </div>
-                                                    <span className="font-bold dark:text-white">{brl(opcao.valor)}</span>
+                                                    <span className="font-bold dark:text-white">{cupomAtivo && cupomAtivo.freteGratis ? <><span className="line-through text-slate-400 font-normal mr-2">{brl(opcao.valor)}</span>Grátis</> : brl(opcao.valor)}</span>
                                                 </label>
                                             ))}
                                         </div>
                                     )}
-                                </div>
 
-                                <div className="space-y-4">
-                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                                        <div className="sm:col-span-2"><label className="block text-[10px] text-slate-400 uppercase tracking-widest mb-1 font-semibold">Rua / Avenida *</label><input name="rua" value={endereco.rua} onChange={handleChange} required className={`w-full ${darkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-slate-50 border-slate-200'} border p-3 text-sm outline-none focus:border-elora-gold rounded-md`} placeholder="Nome da rua" /></div>
-                                    </div>
-                                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                                        <div><label className="block text-[10px] text-slate-400 uppercase tracking-widest mb-1 font-semibold">Número *</label><input name="numero" value={endereco.numero} onChange={handleChange} required className={`w-full ${darkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-slate-50 border-slate-200'} border p-3 text-sm outline-none focus:border-elora-gold rounded-md`} placeholder="123" /></div>
-                                        <div className="sm:col-span-2"><label className="block text-[10px] text-slate-400 uppercase tracking-widest mb-1 font-semibold">Complemento</label><input name="complemento" value={endereco.complemento} onChange={handleChange} className={`w-full ${darkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-slate-50 border-slate-200'} border p-3 text-sm outline-none focus:border-elora-gold rounded-md`} placeholder="Apto, Bloco, etc." /></div>
-                                    </div>
-                                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                                        <div><label className="block text-[10px] text-slate-400 uppercase tracking-widest mb-1 font-semibold">Bairro *</label><input name="bairro" value={endereco.bairro} onChange={handleChange} required className={`w-full ${darkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-slate-50 border-slate-200'} border p-3 text-sm outline-none focus:border-elora-gold rounded-md`} /></div>
-                                        <div><label className="block text-[10px] text-slate-400 uppercase tracking-widest mb-1 font-semibold">Cidade *</label><input name="cidade" value={endereco.cidade} onChange={handleChange} required className={`w-full ${darkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-slate-50 border-slate-200'} border p-3 text-sm outline-none focus:border-elora-gold rounded-md`} /></div>
-                                        <div><label className="block text-[10px] text-slate-400 uppercase tracking-widest mb-1 font-semibold">Estado *</label><input name="uf" value={endereco.uf} onChange={handleChange} required maxLength="2" className={`w-full ${darkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-slate-50 border-slate-200'} border p-3 text-sm outline-none focus:border-elora-gold rounded-md uppercase`} placeholder="SP" /></div>
-                                    </div>
-                                </div>
-                            </div>
-                            {(mostraCrediario || comAsaas) && (() => {
-                                const sim = simularCrediario(totalComFrete, cr, nParc);
-                                const abaixo = totalComFrete < cr.valorMinimo;
-                                const campoC = `w-full ${darkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-slate-50 border-slate-200'} border p-3 text-sm outline-none focus:border-elora-gold rounded-md`;
-                                return (
-                                    <div className={`${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-100'} border p-6 sm:p-8 shadow-xl rounded-xl`}>
-                                        <h3 className="text-xl font-serif mb-4 flex items-center gap-3"><Icon name="wallet" className="text-elora-gold w-5 h-5" /> Forma de Pagamento</h3>
-                                        <div className={`grid grid-cols-1 gap-3 ${comAsaas && mostraCrediario ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`}>
-                                            {!comAsaas && (
-                                                <label className={`flex items-start gap-3 p-4 border rounded-lg cursor-pointer transition-colors ${forma === 'agora' ? 'border-elora-gold bg-elora-gold/5' : 'border-slate-200 dark:border-slate-700'}`}>
-                                                    <input type="radio" name="forma" checked={forma === 'agora'} onChange={() => setForma('agora')} className="mt-1 accent-elora-gold" />
-                                                    <span><span className="block text-sm font-semibold">PIX ou cartão</span><span className="block text-xs text-slate-500 mt-0.5">Pagamento na hora pela InfinitePay</span></span>
-                                                </label>
-                                            )}
-                                            {comAsaas && (
-                                                <label className={`flex items-start gap-3 p-4 border rounded-lg cursor-pointer transition-colors ${forma === 'pix' ? 'border-elora-gold bg-elora-gold/5' : 'border-slate-200 dark:border-slate-700'}`}>
-                                                    <input type="radio" name="forma" checked={forma === 'pix'} onChange={() => setForma('pix')} className="mt-1 accent-elora-gold" />
-                                                    <span><span className="block text-sm font-semibold">PIX</span><span className="block text-xs text-slate-500 mt-0.5">{cfg.pixDesconto > 0 ? `${brl(precoPix(totalComFrete, cfg))} (${cfg.pixDesconto}% off)` : 'Aprovação na hora'}</span></span>
-                                                </label>
-                                            )}
-                                            {comAsaas && (
-                                                <label className={`flex items-start gap-3 p-4 border rounded-lg cursor-pointer transition-colors ${forma === 'cartao' ? 'border-elora-gold bg-elora-gold/5' : 'border-slate-200 dark:border-slate-700'}`}>
-                                                    <input type="radio" name="forma" checked={forma === 'cartao'} onChange={() => setForma('cartao')} className="mt-1 accent-elora-gold" />
-                                                    <span><span className="block text-sm font-semibold">Cartão de crédito</span><span className="block text-xs text-slate-500 mt-0.5">{cfg.parcelas > 1 ? `Até ${cfg.parcelas}x sem juros` : 'À vista'}</span></span>
-                                                </label>
-                                            )}
-                                            {mostraCrediario && <label className={`flex items-start gap-3 p-4 border rounded-lg transition-colors ${abaixo ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'} ${forma === 'crediario' ? 'border-elora-gold bg-elora-gold/5' : 'border-slate-200 dark:border-slate-700'}`}>
-                                                <input type="radio" name="forma" disabled={abaixo} checked={forma === 'crediario'} onChange={() => setForma('crediario')} className="mt-1 accent-elora-gold" />
-                                                <span><span className="block text-sm font-semibold">Crediário Elora</span><span className="block text-xs text-slate-500 mt-0.5">{abaixo ? `Para compras a partir de ${brl(cr.valorMinimo)}` : `Entrada + até ${cr.maxParcelas}x sem juros`}</span></span>
-                                            </label>}
+                                    {mostraEndereco && (
+                                        <div className="mt-6 pt-6 border-t border-slate-100 dark:border-slate-800 space-y-4 animate-fade-in">
+                                            <div><label className={rotulo}>Rua / Avenida *</label><input name="rua" value={endereco.rua} onChange={handleChange} autoComplete="address-line1" className={campo} placeholder="Nome da rua" /></div>
+                                            <div className="grid grid-cols-3 gap-3">
+                                                <div><label className={rotulo}>Número *</label><input name="numero" value={endereco.numero} onChange={handleChange} inputMode="numeric" className={campo} placeholder="123" /></div>
+                                                <div className="col-span-2"><label className={rotulo}>Complemento</label><input name="complemento" value={endereco.complemento} onChange={handleChange} autoComplete="address-line2" className={campo} placeholder="Apto, bloco..." /></div>
+                                            </div>
+                                            <div><label className={rotulo}>Bairro *</label><input name="bairro" value={endereco.bairro} onChange={handleChange} className={campo} /></div>
+                                            <div className="grid grid-cols-4 gap-3">
+                                                <div className="col-span-3"><label className={rotulo}>Cidade *</label><input name="cidade" value={endereco.cidade} onChange={handleChange} className={campo} /></div>
+                                                <div><label className={rotulo}>UF *</label><input name="uf" value={endereco.uf} onChange={handleChange} maxLength="2" className={`${campo} uppercase`} placeholder="SP" /></div>
+                                            </div>
                                         </div>
-                                        {comAsaas && forma === 'cartao' && cfg.parcelas > 1 && (
-                                            <div className="mt-4 animate-fade-in">
-                                                <label className="block text-[10px] text-slate-400 uppercase tracking-widest mb-1 font-semibold">Parcelas</label>
-                                                <select value={parcCartao} onChange={e => setParcCartao(parseInt(e.target.value))} className={campoC}>
-                                                    {Array.from({ length: cfg.parcelas }, (_, i) => i + 1).map(k => <option key={k} value={k}>{k}x de {brl(totalComFrete / k)} sem juros</option>)}
-                                                </select>
-                                            </div>
+                                    )}
+                                </div>
+                            )}
+
+                            {etapa === 2 && (
+                                <div className={`${caixa} animate-fade-in`}>
+                                    <h3 className="text-xl font-serif mb-5 flex items-center gap-3"><Icon name="wallet" className="text-elora-gold w-5 h-5" /> Como você quer pagar?</h3>
+                                    <div className="space-y-3">
+                                        {!comAsaas && (
+                                            <label className={opcaoCls(forma === 'agora')}>
+                                                <input type="radio" name="forma" checked={forma === 'agora'} onChange={() => setForma('agora')} className="mt-1 accent-elora-gold" />
+                                                <span><span className="block text-sm font-semibold">PIX ou cartão</span><span className="block text-xs text-slate-500 mt-0.5">Pagamento na hora pela InfinitePay</span></span>
+                                            </label>
                                         )}
-                                        {forma === 'crediario' && !abaixo && (
-                                            <div className="mt-5 space-y-4 animate-fade-in">
-                                                {freteValor === 0 && <p className="text-xs text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/20 p-3 rounded-md">Calcule o frete acima: o crediário é feito sobre o total do pedido.</p>}
-                                                <div className="bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-lg p-4">
-                                                    <div className="flex justify-between items-baseline text-sm"><span className="text-slate-500">Entrada agora no PIX ou cartão ({cr.entradaPct}%)</span><strong className="text-lg">{brl(sim.entrada)}</strong></div>
-                                                    <p className="text-[10px] text-slate-400 uppercase tracking-widest font-semibold mt-4 mb-2">Restante em</p>
-                                                    <div className="flex flex-wrap gap-2">
-                                                        {Array.from({ length: cr.maxParcelas }, (_, i) => i + 1).map(k => (
-                                                            <button key={k} type="button" onClick={() => setNParc(k)} className={`min-w-[52px] h-11 px-3 rounded-md text-sm font-bold border transition-colors ${nParc === k ? 'bg-elora-gold border-elora-gold text-white' : 'border-slate-300 dark:border-slate-600 hover:border-elora-gold'}`}>{k}x</button>
-                                                        ))}
-                                                    </div>
-                                                    <div className="flex justify-between items-baseline mt-4 pt-4 border-t border-dashed border-slate-300 dark:border-slate-600">
-                                                        <span className="text-sm">{nParc}x sem juros de</span>
-                                                        <strong className="font-serif text-2xl text-elora-gold">{brl(sim.parcela)}</strong>
-                                                    </div>
-                                                    {sim.ultima !== sim.parcela && <p className="text-[11px] text-slate-400 text-right">última parcela {brl(sim.ultima)}</p>}
-                                                    <p className="text-[11px] text-slate-400 mt-1">Total a prazo {brl(totalComFrete)} · juros 0% · CET 0%</p>
-                                                </div>
-                                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                                                    <div><label className="block text-[10px] text-slate-400 uppercase tracking-widest mb-1 font-semibold">Data de nascimento *</label><input type="date" value={cred.nascimento} onChange={e => setCred({ ...cred, nascimento: e.target.value })} className={campoC} /></div>
-                                                    <div><label className="block text-[10px] text-slate-400 uppercase tracking-widest mb-1 font-semibold">Renda mensal *</label>
-                                                        <select value={cred.renda} onChange={e => setCred({ ...cred, renda: e.target.value })} className={campoC}><option value="">Selecione</option>{RENDAS_CREDIARIO.map(r => <option key={r} value={r}>{r}</option>)}</select>
-                                                    </div>
-                                                </div>
-                                                <div className="text-xs text-slate-500 bg-slate-50 dark:bg-slate-800/50 rounded-md p-3 leading-relaxed space-y-1">
-                                                    <p><strong className="text-slate-700 dark:text-slate-200">Como funciona:</strong> 1) você envia pelo site 3 fotos: frente e verso do documento (RG ou CNH) e uma selfie segurando o documento; 2) paga a entrada; 3) conferimos as fotos em até 10 minutos e analisamos seu crédito; 4) aprovado, você aceita o contrato e o perfume é enviado.</p>
-                                                    <p>Use seus próprios dados: o CPF e o endereço precisam ser seus. Se não for aprovado, você termina no cartão ou no PIX com a entrada abatida, ou recebe a entrada de volta.</p>
-                                                </div>
-                                                <label className="flex gap-3 text-xs leading-relaxed cursor-pointer"><input type="checkbox" checked={cred.autoriza} onChange={e => setCred({ ...cred, autoriza: e.target.checked })} className="mt-0.5 w-4 h-4 accent-elora-gold shrink-0" /><span>Autorizo a Elora Parfums a consultar meu CPF em birôs de crédito (como Serasa e SPC) e a confirmar minha identidade para analisar este pedido.</span></label>
-                                                <label className="flex gap-3 text-xs leading-relaxed cursor-pointer"><input type="checkbox" checked={cred.aceita} onChange={e => setCred({ ...cred, aceita: e.target.checked })} className="mt-0.5 w-4 h-4 accent-elora-gold shrink-0" /><span>Li e aceito as condições do Crediário Elora (multa de 2% e juros de 1% ao mês só em caso de atraso; débito vencido pode ser incluído em cadastros de proteção ao crédito após aviso) e a <a href="#privacidade" target="_blank" rel="noreferrer" className="text-elora-gold font-semibold hover:underline">Política de Privacidade</a>.</span></label>
-                                            </div>
+                                        {comAsaas && (
+                                            <label className={opcaoCls(forma === 'pix')}>
+                                                <input type="radio" name="forma" checked={forma === 'pix'} onChange={() => setForma('pix')} className="mt-1 accent-elora-gold" />
+                                                <span className="flex-1"><span className="block text-sm font-semibold">PIX</span><span className="block text-xs text-slate-500 mt-0.5">{cfg.pixDesconto > 0 ? `${brl(precoPix(totalComFrete, cfg))} com ${cfg.pixDesconto}% de desconto` : 'Aprovação na hora'}</span></span>
+                                                <IconePix className="w-6 h-6 mt-0.5" />
+                                            </label>
+                                        )}
+                                        {comAsaas && (
+                                            <label className={opcaoCls(forma === 'cartao')}>
+                                                <input type="radio" name="forma" checked={forma === 'cartao'} onChange={() => setForma('cartao')} className="mt-1 accent-elora-gold" />
+                                                <span className="flex-1"><span className="block text-sm font-semibold">Cartão de crédito</span><span className="block text-xs text-slate-500 mt-0.5">{cfg.parcelas > 1 ? `Até ${cfg.parcelas}x de ${brl(totalComFrete / cfg.parcelas)} sem juros` : 'À vista'}</span></span>
+                                                <Icon name="credit-card" className="w-6 h-6 text-slate-400 mt-0.5" />
+                                            </label>
+                                        )}
+                                        {mostraCrediario && (
+                                            <label className={`${opcaoCls(forma === 'crediario')} ${abaixoMinimo ? 'opacity-60 cursor-not-allowed' : ''}`}>
+                                                <input type="radio" name="forma" disabled={abaixoMinimo} checked={forma === 'crediario'} onChange={() => setForma('crediario')} className="mt-1 accent-elora-gold" />
+                                                <span className="flex-1"><span className="block text-sm font-semibold">Crediário Elora</span><span className="block text-xs text-slate-500 mt-0.5">{abaixoMinimo ? `Para compras a partir de ${brl(cr.valorMinimo)}` : `Entrada + até ${cr.maxParcelas}x sem juros`}</span></span>
+                                                <Icon name="calendar-check" className="w-6 h-6 text-slate-400 mt-0.5" />
+                                            </label>
                                         )}
                                     </div>
-                                );
-                            })()}
-                            <button type="submit" disabled={loading} className="w-full bg-elora-gold text-white py-4 text-xs sm:text-sm font-bold uppercase tracking-widest hover:bg-slate-900 transition-colors rounded-md shadow-xl shadow-elora-gold/20 flex items-center justify-center gap-3">
-                                {loading ? <Icon name="loader-2" className="w-5 h-5 animate-spin" /> : (forma === 'crediario' && mostraCrediario ? 'Continuar: enviar fotos do documento' : comAsaas ? (forma === 'pix' ? 'Confirmar e Pagar com PIX' : 'Confirmar e Pagar com Cartão') : 'Confirmar Endereço e Pagar via InfinitePay')}
+
+                                    {comAsaas && forma === 'cartao' && cfg.parcelas > 1 && (
+                                        <div className="mt-5 animate-fade-in">
+                                            <label className={rotulo}>Parcelas</label>
+                                            <select value={parcCartao} onChange={e => setParcCartao(parseInt(e.target.value))} className={campo}>
+                                                {Array.from({ length: cfg.parcelas }, (_, i) => i + 1).map(k => <option key={k} value={k}>{k}x de {brl(totalComFrete / k)} sem juros</option>)}
+                                            </select>
+                                        </div>
+                                    )}
+
+                                    {viaCrediario && !abaixoMinimo && (() => {
+                                        const sim = simularCrediario(totalComFrete, cr, nParc);
+                                        return (
+                                            <div className="mt-5 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-lg p-4 animate-fade-in">
+                                                <div className="flex justify-between items-baseline text-sm"><span className="text-slate-500">Entrada agora ({cr.entradaPct}%)</span><strong className="text-lg">{brl(sim.entrada)}</strong></div>
+                                                <p className="text-[10px] text-slate-400 uppercase tracking-widest font-semibold mt-4 mb-2">Restante em</p>
+                                                <div className="flex flex-wrap gap-2">
+                                                    {Array.from({ length: cr.maxParcelas }, (_, i) => i + 1).map(k => (
+                                                        <button key={k} type="button" onClick={() => setNParc(k)} className={`min-w-[52px] h-11 px-3 rounded-md text-sm font-bold border transition-colors ${nParc === k ? 'bg-elora-gold border-elora-gold text-white' : 'border-slate-300 dark:border-slate-600 hover:border-elora-gold'}`}>{k}x</button>
+                                                    ))}
+                                                </div>
+                                                <div className="flex justify-between items-baseline mt-4 pt-4 border-t border-dashed border-slate-300 dark:border-slate-600">
+                                                    <span className="text-sm">{nParc}x sem juros de</span>
+                                                    <strong className="font-serif text-2xl text-elora-gold">{brl(sim.parcela)}</strong>
+                                                </div>
+                                                {sim.ultima !== sim.parcela && <p className="text-[11px] text-slate-400 text-right">última parcela {brl(sim.ultima)}</p>}
+                                                <p className="text-[11px] text-slate-400 mt-1">Total a prazo {brl(totalComFrete)} · juros 0% · CET 0%</p>
+                                            </div>
+                                        );
+                                    })()}
+
+                                    <div className="lg:hidden mt-6 pt-6 border-t border-slate-100 dark:border-slate-800">{caixaCupom}</div>
+                                </div>
+                            )}
+
+                            {etapa === 3 && !viaCrediario && (
+                                <div className={`${caixa} animate-fade-in`}>
+                                    <h3 className="text-xl font-serif mb-5 flex items-center gap-3"><Icon name="clipboard-check" className="text-elora-gold w-5 h-5" /> Confira e pague</h3>
+                                    <div className="divide-y divide-slate-100 dark:divide-slate-800 text-sm">
+                                        <div className="flex items-start justify-between gap-4 pb-4">
+                                            <div><p className={rotulo}>Entrega</p><p>{enderecoTexto}</p><p className="text-xs text-slate-500 mt-1">{freteTipo}{descontoFrete > 0 ? ' · frete grátis' : ` · ${brl(freteValor)}`}</p></div>
+                                            <button type="button" onClick={() => voltarPara(1)} className="text-xs font-semibold text-elora-gold shrink-0">Alterar</button>
+                                        </div>
+                                        <div className="flex items-start justify-between gap-4 py-4">
+                                            <div><p className={rotulo}>Pagamento</p><p>{nomeForma}</p></div>
+                                            <button type="button" onClick={() => voltarPara(2)} className="text-xs font-semibold text-elora-gold shrink-0">Alterar</button>
+                                        </div>
+                                        <div className="pt-4">
+                                            <p className={`${rotulo} mb-3`}>Itens</p>
+                                            {listaItens}
+                                        </div>
+                                    </div>
+                                    <div className="mt-6 bg-slate-50 dark:bg-slate-800/50 rounded-lg p-4 flex justify-between items-baseline">
+                                        <span className="text-sm text-slate-500">Total a pagar</span>
+                                        <strong className="font-serif text-2xl text-elora-gold">{brl(totalAPagar)}</strong>
+                                    </div>
+                                    {comAsaas && forma === 'pix' && totalAPagar < totalComFrete && <p className="text-[11px] text-emerald-600 dark:text-emerald-400 text-right mt-1">já com {cfg.pixDesconto}% de desconto no PIX</p>}
+                                    <p className="text-[11px] text-slate-400 mt-3 flex items-center gap-1.5"><Icon name="shield-check" className="w-3.5 h-3.5" /> Você será levado para a página segura de pagamento.</p>
+                                </div>
+                            )}
+
+                            {etapa === 3 && viaCrediario && (
+                                <div className={`${caixa} animate-fade-in space-y-5`}>
+                                    <h3 className="text-xl font-serif flex items-center gap-3"><Icon name="user" className="text-elora-gold w-5 h-5" /> Seus dados para o crediário</h3>
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                        <div><label className={rotulo}>Data de nascimento *</label><input type="date" value={cred.nascimento} onChange={e => setCred({ ...cred, nascimento: e.target.value })} className={campo} /></div>
+                                        <div><label className={rotulo}>Renda mensal *</label>
+                                            <select value={cred.renda} onChange={e => setCred({ ...cred, renda: e.target.value })} className={campo}><option value="">Selecione</option>{RENDAS_CREDIARIO.map(r => <option key={r} value={r}>{r}</option>)}</select>
+                                        </div>
+                                    </div>
+                                    <div className="text-xs text-slate-500 bg-slate-50 dark:bg-slate-800/50 rounded-md p-3 leading-relaxed space-y-1">
+                                        <p><strong className="text-slate-700 dark:text-slate-200">Próximos passos:</strong> 1) você envia 3 fotos: frente e verso do documento (RG ou CNH) e uma selfie segurando o documento; 2) paga a entrada de {brl(simularCrediario(totalComFrete, cr, nParc).entrada)}; 3) conferimos as fotos em até 10 minutos e analisamos seu crédito; 4) aprovado, você aceita o contrato e o perfume é enviado.</p>
+                                        <p>Use seus próprios dados: o CPF e o endereço precisam ser seus. Se não for aprovado, você termina no cartão ou no PIX com a entrada abatida, ou recebe a entrada de volta.</p>
+                                    </div>
+                                    <label className="flex gap-3 text-xs leading-relaxed cursor-pointer"><input type="checkbox" checked={cred.autoriza} onChange={e => setCred({ ...cred, autoriza: e.target.checked })} className="mt-0.5 w-5 h-5 accent-elora-gold shrink-0" /><span>Autorizo a Elora Parfums a consultar meu CPF em birôs de crédito (como Serasa e SPC) e a confirmar minha identidade para analisar este pedido.</span></label>
+                                    <label className="flex gap-3 text-xs leading-relaxed cursor-pointer"><input type="checkbox" checked={cred.aceita} onChange={e => setCred({ ...cred, aceita: e.target.checked })} className="mt-0.5 w-5 h-5 accent-elora-gold shrink-0" /><span>Li e aceito as condições do Crediário Elora (multa de 2% e juros de 1% ao mês só em caso de atraso; débito vencido pode ser incluído em cadastros de proteção ao crédito após aviso) e a <a href="#privacidade" target="_blank" rel="noreferrer" className="text-elora-gold font-semibold hover:underline">Política de Privacidade</a>.</span></label>
+                                </div>
+                            )}
+
+                            {aviso && <p role="alert" className="text-sm text-red-700 dark:text-red-400 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-900/40 rounded-md p-3 animate-fade-in">{aviso}</p>}
+
+                            <button type="submit" disabled={loading || buscandoFrete} className="w-full bg-elora-gold text-white py-4 text-xs sm:text-sm font-bold uppercase tracking-widest hover:bg-slate-900 transition-colors rounded-md shadow-xl shadow-elora-gold/20 flex items-center justify-center gap-3 disabled:opacity-70">
+                                {loading ? <Icon name="loader-2" className="w-5 h-5 animate-spin" /> : <>{textoBotao} <Icon name="chevron-right" className="w-4 h-4" /></>}
                             </button>
                         </form>
                     </div>
-                    
-                    <div className={`${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-100'} border p-6 sm:p-10 h-fit shadow-2xl rounded-xl relative overflow-hidden lg:sticky lg:top-28`}>
+
+                    <div className={`hidden lg:block ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-100'} border p-6 sm:p-10 h-fit shadow-2xl rounded-xl relative overflow-hidden lg:sticky lg:top-28`}>
                         <h3 className="text-xl sm:text-2xl font-serif mb-6">Resumo do Pedido ({totalItens(cart)} {totalItens(cart) === 1 ? 'item' : 'itens'})</h3>
                         {cfg.pixDesconto > 0 && (
                             <div className="bg-emerald-500/10 border border-emerald-500/20 p-3.5 rounded-lg flex items-center gap-3 mb-6">
@@ -1449,54 +1661,9 @@ const { useState, useEffect, useRef, useContext } = React;
                                 <p className="text-xs text-emerald-600 dark:text-emerald-400 font-medium"><strong>Ganhe {cfg.pixDesconto}% OFF no PIX!</strong> Aplicado no pagamento.</p>
                             </div>
                         )}
-                        <div className="max-h-60 overflow-y-auto pr-2 space-y-4 mb-6 pb-6 border-b border-slate-200 dark:border-slate-800">
-                            {cart.map((item) => (
-                                <div key={item.id} className="flex items-center gap-4">
-                                    <img src={getImagemPrincipal(item)} loading="lazy" className="w-16 h-16 object-cover rounded-md shadow-sm" alt={item.nome} />
-                                    <div><p className="font-serif text-sm">{qtdItem(item) > 1 && <span className="text-elora-gold font-sans font-bold mr-1">{qtdItem(item)}x</span>}{item.nome}</p><p className="text-slate-400 font-medium text-xs mt-1">{brl(((Number(item.preco) || 0) * qtdItem(item)))}</p></div>
-                                </div>
-                            ))}
-                        </div>
-                        
-                        <div className="mb-6 pb-6 border-b border-slate-200 dark:border-slate-800">
-                            <label className="block text-[10px] text-slate-500 uppercase tracking-widest mb-2 font-semibold">Tem um cupom de desconto?</label>
-                            <div className="flex gap-2">
-                                <input value={cupomInput} onChange={(e) => setCupomInput(e.target.value)} disabled={cupomAtivo !== null} className={`flex-1 ${darkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-white border-slate-300'} border p-3 text-sm outline-none focus:border-elora-gold rounded-md uppercase`} placeholder="Digite seu cupom" onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); aplicarCupom(); } }} />
-                                {!cupomAtivo ? (
-                                    <button type="button" onClick={aplicarCupom} disabled={verificandoCupom} className="bg-slate-800 dark:bg-slate-700 text-white px-4 py-3 rounded-md text-xs font-bold uppercase tracking-widest hover:bg-elora-gold transition-colors whitespace-nowrap">
-                                        {verificandoCupom ? 'Aguarde...' : 'Aplicar'}
-                                    </button>
-                                ) : (
-                                    <button type="button" onClick={() => {setCupomAtivo(null); setCupomInput('');}} className="bg-red-500 text-white px-4 py-3 rounded-md text-xs font-bold uppercase tracking-widest hover:bg-red-600 transition-colors whitespace-nowrap">
-                                        Remover
-                                    </button>
-                                )}
-                            </div>
-                        </div>
-
-                        <div className="space-y-2 mt-2 text-sm">
-                            <div className="flex justify-between text-slate-500"><span>Produtos</span><span>{brl(totalProdutos)}</span></div>
-                            <div className="flex justify-between text-slate-500">
-                                <span>Frete</span>
-                                <span className={descontoFrete > 0 ? "line-through text-slate-400" : ""}>
-                                    {freteValor > 0 ? `${brl(freteValor)}` : 'A calcular'}
-                                </span>
-                            </div>
-                            {cupomAtivo && descontoCupom > 0 && (
-                                <div className="flex justify-between text-emerald-500 font-medium"><span>Cupom {cupomAtivo.codigo} ({cupomAtivo.descricao})</span><span>- {brl(descontoCupom)}</span></div>
-                            )}
-                            {cupomAtivo && cupomAtivo.freteGratis && (
-                                <div className="flex justify-between text-emerald-500 font-medium"><span>Cupom {cupomAtivo.codigo} (Frete Grátis)</span><span>{freteValor > 0 ? `- ${brl(descontoFrete)}` : 'ao calcular'}</span></div>
-                            )}
-                        </div>
-                        <div className="flex justify-between font-serif text-2xl sm:text-3xl mt-4 pt-4 border-t border-slate-200 dark:border-slate-800">
-                            <span>Total</span><span className="text-elora-gold">{brl(totalComFrete)}</span>
-                        </div>
-                        {cfg.pixDesconto > 0 && (
-                            <div className="text-right mt-2">
-                                <span className="text-xs text-emerald-600 dark:text-emerald-400 font-medium">{brl(precoPix(totalComFrete, cfg))} à vista no PIX</span>
-                            </div>
-                        )}
+                        <div className="max-h-60 overflow-y-auto pr-2 mb-6 pb-6 border-b border-slate-200 dark:border-slate-800">{listaItens}</div>
+                        <div className="mb-6 pb-6 border-b border-slate-200 dark:border-slate-800">{caixaCupom}</div>
+                        {linhasTotais}
                     </div>
                 </div>
             );
