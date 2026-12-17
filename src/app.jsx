@@ -194,7 +194,7 @@ const { useState, useEffect, useRef, useContext } = React;
             ['Asad', 'Lattafa', 'Masculino', 'Especiado', 'Pimenta-preta, Abacaxi, Tabaco', 'Café, Patchouli, Íris', 'Baunilha, Âmbar, Madeira seca, Benjoim, Ládano'],
             ['Khamrah', 'Lattafa', 'Masculino', 'Oriental', 'Canela, Noz-moscada, Bergamota', 'Tâmaras, Praliné, Tuberosa', 'Baunilha, Fava tonka, Benjoim, Mirra, Madeira de âmbar'],
             ['Khamrah Qahwa', 'Lattafa', 'Masculino', 'Oriental', 'Canela, Cardamomo, Gengibre', 'Praliné, Frutas cristalizadas, Flores brancas', 'Baunilha, Fava tonka, Benjoim, Café arábica, Almíscar', 'kahwa qahwah'],
-            ['Yara', 'Lattafa', 'Feminino', 'Adocicado', 'Orquídea, Heliotrópio, Tangerina', 'Acorde gourmand, Frutas tropicais', 'Baunilha, Almíscar, Sândalo'],
+            ['Yara', 'Lattafa', 'Feminino', 'Adocicado', 'Orquídea, Heliotrópio, Tangerina', 'Acorde gourmand, Frutas tropicais', 'Baunilha, Almíscar, Sândalo', 'yara rose rosa pink'],
             ['Yara Tous', 'Lattafa', 'Feminino', 'Adocicado', 'Manga, Coco, Maracujá', 'Jasmim, Flor de laranjeira, Heliotrópio', 'Baunilha, Almíscar, Cashmeran'],
             ["Bade'e Al Oud Oud for Glory", 'Lattafa', 'Masculino', 'Amadeirado', 'Açafrão, Noz-moscada, Lavanda', 'Oud, Patchouli', 'Oud, Patchouli, Almíscar', 'badee bade oud for glory'],
             ['Fakhar Black', 'Lattafa', 'Masculino', 'Fresco', 'Maçã, Gengibre, Bergamota', 'Lavanda, Sálvia, Gerânio, Zimbro', 'Fava tonka, Madeira de âmbar, Cedro, Vetiver', 'fakar fakhar for men'],
@@ -206,7 +206,25 @@ const { useState, useEffect, useRef, useContext } = React;
             ['Club de Nuit Iconic', 'Armaf', 'Masculino', 'Amadeirado', 'Toranja, Limão, Hortelã, Pimenta-rosa', 'Gengibre, Noz-moscada, Jasmim', 'Incenso, Vetiver, Cedro, Sândalo'],
             ['9PM', 'Afnan', 'Masculino', 'Adocicado', 'Maçã, Canela, Lavanda, Bergamota', 'Flor de laranjeira, Lírio-do-vale', 'Baunilha, Fava tonka, Âmbar, Patchouli', '9 pm nine'],
             ['Hawas for Him', 'Rasasi', 'Masculino', 'Fresco', 'Maçã, Bergamota, Limão, Canela', 'Ameixa, Flor de laranjeira, Cardamomo, Notas aquáticas', 'Âmbar cinzento, Almíscar, Madeira flutuante, Patchouli', 'hawas'],
-            ['Amber Oud Gold Edition', 'Al Haramain', 'Masculino', 'Adocicado', 'Bergamota, Notas verdes', 'Melão, Abacaxi', 'Âmbar, Almíscar, Baunilha, Notas amadeiradas', 'amber oud gold']
+            ['Amber Oud Gold Edition', 'Al Haramain', 'Masculino', 'Adocicado', 'Bergamota, Notas verdes', 'Melão, Abacaxi', 'Âmbar, Almíscar, Baunilha, Notas amadeiradas', 'amber oud gold'],
+            ['Asad Elixir', 'Lattafa', 'Masculino', 'Especiado', 'Pimenta-rosa, Açafrão, Toranja', 'Tabaco, Cedro, Baunilha', 'Âmbar, Incenso, Patchouli, Cashmeran'],
+            ['Asad Bourbon', 'Lattafa', 'Masculino', 'Adocicado', 'Pimenta-rosa, Lavanda, Ameixa mirabelle', 'Cacau, Davana, Noz-moscada', 'Vetiver, Baunilha bourbon, Âmbar'],
+            ['Afeef', 'Lattafa', 'Feminino', 'Floral', 'Bergamota, Pimenta-rosa, Pêssego', 'Jasmim, Flor de laranjeira, Tuberosa', 'Sândalo, Âmbar, Praliné, Patchouli', 'afif afef'],
+            ['Sabah Al Ward', 'Al Wataniah', 'Feminino', 'Adocicado', 'Tangerina, Pimenta-rosa', 'Cacau, Flor de laranjeira, Jasmim sambac', 'Baunilha, Fava tonka, Patchouli', 'sabah alward wataniah'],
+            ['Fakhar Rose', 'Lattafa', 'Feminino', 'Floral', 'Frutas, Romã, Lírio, Aldeídos', 'Tuberosa, Jasmim, Gardênia, Ylang-ylang, Madressilva, Rosa, Peônia', 'Baunilha, Almíscar branco, Sândalo, Ambroxan', 'fakar fakhar for women feminino'],
+            ['Royal Amber', 'Orientica', 'Masculino', 'Adocicado', 'Bergamota, Notas verdes', 'Âmbar, Melão, Abacaxi, Acorde gourmand', 'Notas amadeiradas, Almíscar, Baunilha'],
+            ['Yara Moi', 'Lattafa', 'Feminino', 'Adocicado', 'Jasmim, Pêssego', 'Caramelo, Âmbar', 'Patchouli, Sândalo', 'yara branco white'],
+            ['Yara Candy', 'Lattafa', 'Feminino', 'Adocicado', 'Groselha preta, Tangerina verde', 'Bala de morango, Gardênia', 'Baunilha, Almíscar, Âmbar, Sândalo'],
+            ["Bade'e Al Oud Sublime", 'Lattafa', 'Masculino', 'Adocicado', 'Maçã, Lichia, Rosa', 'Ameixa, Jasmim', 'Baunilha, Musgo, Patchouli', 'badee bade sublime'],
+            ["Bade'e Al Oud Honor & Glory", 'Lattafa', 'Masculino', 'Adocicado', 'Abacaxi, Crème brûlée', 'Canela, Cúrcuma, Pimenta-preta, Benjoim', 'Baunilha, Sândalo, Cashmeran, Musgo', 'badee bade honor glory honour'],
+            ["Bade'e Al Oud Amethyst", 'Lattafa', 'Feminino', 'Floral', 'Bergamota, Pimenta-rosa', 'Rosa turca, Rosa búlgara, Jasmim', 'Baunilha, Âmbar, Oud', 'badee bade amethyst ametista'],
+            ['Qaed Al Fursan', 'Lattafa', 'Masculino', 'Amadeirado', 'Abacaxi, Açafrão', 'Bálsamo de abeto, Jasmim', 'Cedro, Âmbar, Oud', 'qaed fursan'],
+            ['Mayar', 'Lattafa', 'Feminino', 'Floral', 'Lichia, Framboesa, Folha de violeta', 'Rosa branca, Peônia, Jasmim', 'Almíscar, Baunilha'],
+            ['Ana Abiyedh', 'Lattafa', 'Feminino', 'Adocicado', 'Bergamota, Laranja', 'Pera, Baunilha', 'Almíscar, Âmbar', 'i am white abiyed'],
+            ['Hayaati', 'Lattafa', 'Masculino', 'Especiado', 'Noz-moscada, Pimenta-rosa, Gengibre, Bergamota', 'Incenso, Cedro, Ládano, Notas amadeiradas', 'Âmbar, Almíscar, Âmbar cinzento', 'hayati'],
+            ['Ameer Al Oudh Intense Oud', 'Lattafa', 'Masculino', 'Amadeirado', 'Notas amadeiradas, Oud', 'Açúcar, Baunilha', 'Oud, Sândalo, Notas herbais', 'ameer al oud amir'],
+            ['Odyssey Mandarin Sky', 'Armaf', 'Masculino', 'Fresco', 'Tangerina, Laranja, Açafrão, Sálvia', 'Caramelo, Fava tonka, Tagete', 'Ambroxan, Vetiver, Cedro', 'mandarin sky'],
+            ['Liquid Brun', 'French Avenue', 'Masculino', 'Adocicado', 'Canela, Cardamomo, Flor de laranjeira, Bergamota', 'Baunilha bourbon, Elemi', 'Praliné, Ambroxan, Madeira de guaiaco, Almíscar', 'liquido brun']
         ];
         const semAcento = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
         const buscarPerfumesBase = (texto) => {
