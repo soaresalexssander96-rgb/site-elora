@@ -42,7 +42,7 @@ async function comTempo(promessa, ms = 8000) {
   return Promise.race([promessa, new Promise((_, rej) => setTimeout(() => rej(new Error('tempo esgotado')), ms))]);
 }
 
-async function enviarPush(uid, { titulo, texto, url, tag }) {
+export async function enviarPush(uid, { titulo, texto, url, tag }) {
   const k = chavesVapid();
   if (!k || !uid) return 0;
   const snap = await db.collection('push_inscricoes').where('uid', '==', uid).get();
@@ -64,7 +64,7 @@ async function enviarPush(uid, { titulo, texto, url, tag }) {
 
 const esc = (s) => String(s || '').replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
 
-function htmlEmail({ titulo, texto, url, botao }) {
+function htmlEmail({ titulo, texto, url, botao, rodape }) {
   const link = `${SITE_URL}${url || '/?crediario=1'}`;
   return `<!doctype html><html><body style="margin:0;background:#FDFBF7;font-family:Arial,Helvetica,sans-serif;color:#0A1128">
 <div style="max-width:520px;margin:0 auto;padding:32px 20px">
@@ -75,14 +75,14 @@ function htmlEmail({ titulo, texto, url, botao }) {
 <p style="font-size:14px;line-height:1.6;margin:0 0 20px;white-space:pre-line">${esc(texto)}</p>
 <a href="${link}" style="display:inline-block;background:#D4AF37;color:#fff;text-decoration:none;font-weight:bold;font-size:12px;letter-spacing:2px;text-transform:uppercase;padding:14px 22px;border-radius:6px">${esc(botao || 'Abrir Minha Conta')}</a>
 </div>
-<p style="font-size:11px;color:#999;margin-top:20px">Você recebeu este e-mail porque tem um pedido no EloraCred.</p>
+<p style="font-size:11px;color:#999;margin-top:20px">${esc(rodape || 'Você recebeu este e-mail porque tem um pedido no EloraCred.')}</p>
 </div></body></html>`;
 }
 
-async function enviarEmail(para, { titulo, texto, url, botao }) {
+export async function enviarEmail(para, { titulo, texto, url, botao, rodape }) {
   if (!para) return false;
   const assunto = `${titulo} — Elora Parfums`;
-  const html = htmlEmail({ titulo, texto, url, botao });
+  const html = htmlEmail({ titulo, texto, url, botao, rodape });
   const textoPuro = `${texto}\n\n${SITE_URL}${url || '/?crediario=1'}`;
   if (process.env.GMAIL_USER && process.env.GMAIL_APP_PASSWORD) {
     const nodemailer = (await import('nodemailer')).default;

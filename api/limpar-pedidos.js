@@ -56,16 +56,65 @@ export default async function handler(req, res) {
         break; // só a próxima parcela em aberto
       }
     }
-    if (lembretes.length) await notificarTexto(`📅 *Crediário hoje*\n${lembretes.slice(0, 25).join('\n')}\n\nCobre pelo painel → Crediário (botão WhatsApp).`, 'Crediário: parcelas de hoje');
 
     // Apaga fotos de documento/selfie 90 dias depois da análise (LGPD: guardar só o necessário)
     let fotosApagadas = 0;
     const velhas = await db.collection('crediario_fotos').where('apagarApos', '<', new Date().toISOString()).get();
     for (const d of velhas.docs) { await d.ref.delete(); fotosApagadas++; }
 
+    // ===== Resumo do dia para a dona da loja (com o "vigia": o que está parado) =====
+    const resumo = await montarResumo(lembretes);
+    await notificarTexto(resumo.texto, resumo.assunto);
+
     return res.status(200).json({ ok: true, cancelados, crediariosCancelados, lembretes: lembretes.length, fotosApagadas });
   } catch (e) {
     console.error(e);
     return res.status(500).json({ erro: 'falha ao limpar pedidos' });
   }
+}
+
+const brl = (v) => 'R$ ' + (Number(v) || 0).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+const diaBR = (iso) => new Date(new Date(iso).getTime() - 3 * 3600 * 1000).toISOString().slice(0, 10);
+
+export async function montarResumo(lembretes = []) {
+  const agoraMs = Date.now();
+  const hoje = diaBR(agoraMs);
+  const ontem = diaBR(agoraMs - 86400000);
+  const pagos = await db.collection('pedidos').where('status', 'in', ['Pago', 'Em separação', 'Enviado', 'Entregue']).get();
+  let vendasOntem = 0, valorOntem = 0;
+  const paraEnviar = [];
+  for (const d of pagos.docs) {
+    const p = d.data();
+    const pagoEm = p.pagamento && p.pagamento.pagoEm;
+    if (pagoEm && diaBR(pagoEm) === ontem) { vendasOntem++; valorOntem += Number(p.valorTotal) || 0; }
+    if (['Pago', 'Em separação'].includes(p.status)) {
+      const dias = pagoEm ? Math.floor((agoraMs - new Date(pagoEm).getTime()) / 86400000) : 0;
+      paraEnviar.push({ nsu: p.order_nsu, nome: (p.cliente && p.cliente.nome) || '', dias });
+    }
+  }
+  const crs = await db.collection('crediarios').where('status', 'in', ['Aguardando entrada', 'Em análise', 'Aprovado', 'Recusado']).get();
+  const analisar = [], semContrato = [], devolver = [];
+  let aguardandoEntrada = 0;
+  for (const d of crs.docs) {
+    const c = d.data();
+    if (c.status === 'Aguardando entrada') aguardandoEntrada++;
+    if (c.status === 'Em análise') analisar.push(`${c.codigo} · ${c.cliente.nome}${c.agente && c.agente.motivos && c.agente.motivos.length ? ` (${c.agente.motivos[0]})` : ''}`);
+    if (c.status === 'Aprovado') {
+      const h = Math.floor((agoraMs - new Date(c.aprovadoEm || c.criadoEm).getTime()) / 3600000);
+      semContrato.push(`${c.codigo} · ${c.cliente.nome} · aprovado há ${h >= 24 ? Math.floor(h / 24) + ' dia(s)' : h + 'h'}`);
+    }
+    if (c.status === 'Recusado' && c.recusa && c.recusa.escolha === 'reembolso' && !c.recusa.reembolsoFeito) devolver.push(`${c.codigo} · ${c.cliente.nome} · ${brl(c.valores.entrada)}`);
+  }
+  const linhas = [`☀️ *Resumo da Elora — ${hoje.split('-').reverse().join('/')}*`, ''];
+  linhas.push(`🛍️ Vendas ontem: ${vendasOntem} (${brl(valorOntem)})`);
+  linhas.push(paraEnviar.length ? `📦 Para enviar: ${paraEnviar.length}${paraEnviar.some(p => p.dias >= 2) ? ` — ⚠️ ${paraEnviar.filter(p => p.dias >= 2).length} pago(s) há 2+ dias` : ''}` : '📦 Nada para enviar');
+  paraEnviar.filter(p => p.dias >= 2).slice(0, 5).forEach(p => linhas.push(`   • ${p.nsu} · ${p.nome} · ${p.dias} dias`));
+  if (analisar.length) { linhas.push(`🔎 EloraCred para analisar: ${analisar.length}`); analisar.slice(0, 5).forEach(x => linhas.push(`   • ${x}`)); }
+  if (semContrato.length) { linhas.push(`✍️ Aprovados sem contrato assinado: ${semContrato.length}`); semContrato.slice(0, 5).forEach(x => linhas.push(`   • ${x}`)); }
+  if (aguardandoEntrada) linhas.push(`⏳ Aguardando o PIX da entrada: ${aguardandoEntrada}`);
+  if (devolver.length) { linhas.push(`💸 Devolver entrada: ${devolver.length}`); devolver.forEach(x => linhas.push(`   • ${x}`)); }
+  if (lembretes.length) { linhas.push(`📅 Parcelas vencendo ou atrasadas: ${lembretes.length}`); lembretes.slice(0, 10).forEach(x => linhas.push(`   ${x}`)); }
+  if (linhas.length <= 4 && !analisar.length) linhas.push('', 'Tudo em dia. ✨');
+  linhas.push('', 'Painel: https://eloraparfums.vercel.app/?painel=1');
+  return { texto: linhas.join('\n'), assunto: `Resumo da Elora — ${hoje.split('-').reverse().join('/')}` };
 }
