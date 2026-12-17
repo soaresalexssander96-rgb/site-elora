@@ -3706,6 +3706,8 @@ const { useState, useEffect, useRef, useContext } = React;
         const ABAS_ADMIN = [['resumo', 'Resumo', 'bar-chart-3'], ['pedidos', 'Pedidos', 'package'], ['produtos', 'Catálogo', 'flask-conical'], ['banners', 'Banners', 'image'], ['cupons', 'Cupons', 'ticket'], ['crediario', 'EloraCred', 'calendar-check'], ['config', 'Configurações', 'settings']];
         function AdminDashboard({ produtos, setProdutos, darkMode, logout, recarregarConfig, recarregarBanners }) {
             const [menuAberto, setMenuAberto] = useState(false);
+            // O botão de menu fica no topo do site (cabeçalho) e abre este menu
+            useEffect(() => { const abrir = () => setMenuAberto(true); window.addEventListener('elora-menu-admin', abrir); return () => window.removeEventListener('elora-menu-admin', abrir); }, []);
             useEffect(() => { if (!menuAberto) return; const fechar = (e) => { if (e.key === 'Escape') setMenuAberto(false); }; window.addEventListener('keydown', fechar); const antes = document.body.style.overflow; document.body.style.overflow = 'hidden'; return () => { window.removeEventListener('keydown', fechar); document.body.style.overflow = antes; }; }, [menuAberto]);
             const [aba, setAba] = useState(() => { try { const v = sessionStorage.getItem('elora_painel'); if (v) { sessionStorage.removeItem('elora_painel'); return v; } } catch (e) {} return 'resumo'; });
             const [pedidosAll, setPedidosAll] = useState([]);
@@ -3890,9 +3892,6 @@ const { useState, useEffect, useRef, useContext } = React;
                                 <h2 className="text-2xl sm:text-3xl font-serif truncate">{(ABAS_ADMIN.find(x => x[0] === aba) || ABAS_ADMIN[0])[1]}</h2>
                             </div>
                         </div>
-                        <button type="button" onClick={() => setMenuAberto(true)} aria-label="Abrir o menu do painel" aria-expanded={menuAberto} className={`flex items-center gap-2 px-3 sm:px-4 py-2.5 rounded-lg border ${darkMode ? 'border-slate-700 bg-slate-900' : 'border-slate-200 bg-white'} shadow-sm hover:border-elora-gold transition-colors shrink-0`}>
-                            <Icon name="menu" className="w-5 h-5" /><span className="text-xs font-bold uppercase tracking-widest hidden sm:inline">Menu</span>
-                        </button>
                     </div>
                     {menuAberto && ReactDOM.createPortal(
                         <div className="fixed inset-0 z-[160]" role="dialog" aria-label="Menu do painel">
@@ -4467,12 +4466,15 @@ const { useState, useEffect, useRef, useContext } = React;
 
                                 <button onClick={() => {
                                     if (authCarregando) return;
-                                    if (user && user.role === 'admin') irPara('admin');
+                                    if (user && user.role === 'admin') {
+                                        if (view === 'admin') window.dispatchEvent(new Event('elora-menu-admin'));
+                                        else { irPara('admin'); setTimeout(() => window.dispatchEvent(new Event('elora-menu-admin')), 350); }
+                                    }
                                     else if (user) irPara('account');
                                     else { setAuthNotice(''); setAuthModalOpen(true); }
-                                }} aria-label={user && user.role === 'admin' ? 'Gestão' : (user ? 'Minha conta' : 'Entrar')} className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.15em] text-slate-700 dark:text-slate-200 hover:text-elora-gold transition-colors p-0.5">
-                                    <Icon name={user && user.role === 'admin' ? "layout-dashboard" : "circle-user-round"} traco="2" className="w-7 h-7 sm:w-6 sm:h-6" />
-                                    <span className="hidden md:inline">{user && user.role === 'admin' ? 'Gestão' : (user ? 'Conta' : 'Entrar')}</span>
+                                }} aria-label={user && user.role === 'admin' ? 'Menu do painel' : (user ? 'Minha conta' : 'Entrar')} className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.15em] text-slate-700 dark:text-slate-200 hover:text-elora-gold transition-colors p-0.5">
+                                    <Icon name={user && user.role === 'admin' ? "menu" : "circle-user-round"} traco="2" className="w-7 h-7 sm:w-6 sm:h-6" />
+                                    <span className="hidden md:inline">{user && user.role === 'admin' ? 'Menu' : (user ? 'Conta' : 'Entrar')}</span>
                                 </button>
                             </div>
                         </div>
