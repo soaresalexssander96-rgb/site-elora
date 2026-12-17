@@ -1637,7 +1637,7 @@ const { useState, useEffect, useRef, useContext } = React;
                                         </div>
                                     </div>
                                     <div className="text-xs text-slate-500 bg-slate-50 dark:bg-slate-800/50 rounded-md p-3 leading-relaxed space-y-1">
-                                        <p><strong className="text-slate-700 dark:text-slate-200">Próximos passos:</strong> 1) você envia 3 fotos: frente e verso do documento (RG ou CNH) e uma selfie segurando o documento; 2) paga a entrada de {brl(simularCrediario(totalComFrete, cr, nParc).entrada)}; 3) conferimos as fotos em até 10 minutos e analisamos seu crédito; 4) aprovado, você aceita o contrato e o perfume é enviado.</p>
+                                        <p><strong className="text-slate-700 dark:text-slate-200">Próximos passos:</strong> 1) você envia 3 fotos: frente e verso do documento (RG ou CNH) e uma selfie segurando o documento; 2) paga a entrada de {brl(simularCrediario(totalComFrete, cr, nParc).entrada)} no PIX, pelo próprio site; 3) conferimos as fotos em até 10 minutos e analisamos seu crédito, e você recebe a resposta por aviso e e-mail; 4) aprovado, você escolhe a data da 1ª parcela (até 30 dias) e assina o contrato com o dedo. Pronto: o perfume vai para separação.</p>
                                         <p>Use seus próprios dados: o CPF e o endereço precisam ser seus. Se não for aprovado, você termina no cartão ou no PIX com a entrada abatida, ou recebe a entrada de volta.</p>
                                     </div>
                                     <label className="flex gap-3 text-xs leading-relaxed cursor-pointer"><input type="checkbox" checked={cred.autoriza} onChange={e => setCred({ ...cred, autoriza: e.target.checked })} className="mt-0.5 w-5 h-5 accent-elora-gold shrink-0" /><span>Autorizo a Elora Parfums a consultar meu CPF em birôs de crédito (como Serasa e SPC) e a confirmar minha identidade para analisar este pedido.</span></label>
@@ -1731,7 +1731,7 @@ const { useState, useEffect, useRef, useContext } = React;
                         </div>
                     </div>
 
-                    <MeuCrediario darkMode={darkMode} destacar={destacarCrediario} />
+                    <MeuCrediario darkMode={darkMode} destacar={destacarCrediario} email={user && user.email} />
 
                     <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
                         <div className={`${card} h-fit`}>
@@ -1798,61 +1798,613 @@ const { useState, useEffect, useRef, useContext } = React;
         }
 
         // ===== Envio das fotos de identidade (documento + selfie com código) =====
-        function EnvioIdentidade({ c, onEnviado, darkMode }) {
-            const [fotos, setFotos] = useState({ frente: null, verso: null, selfie: null });
-            const [enviando, setEnviando] = useState('');
-            const itens = [
-                ['frente', 'Frente do documento', 'RG ou CNH, inteiro na foto, sem reflexo e sem dedo cobrindo.', 'environment'],
-                ['verso', 'Verso do documento', 'O outro lado do mesmo documento.', 'environment'],
-                ['selfie', 'Selfie segurando o documento', 'Seu rosto e o documento aberto ao lado, os dois bem visíveis.', 'user']
-            ];
-            const escolher = async (tipo, file) => {
+        // ===== CÂMERA COM CONTORNO DO DOCUMENTO =====
+        const DOCS_ID = {
+            rg: { nome: 'RG', art: 'do', longo: 'RG (carteira de identidade)', proporcao: 1.5, dicaFrente: 'o lado com a sua foto', dicaVerso: 'o lado com os seus dados' },
+            cnh: { nome: 'CNH', art: 'da', longo: 'CNH (carteira de motorista)', proporcao: 1.42, dicaFrente: 'o lado com a sua foto', dicaVerso: 'o lado de trás' }
+        };
+        // Desenho dentro do contorno, para o cliente saber como encaixar o documento
+        function DesenhoDoc({ documento, lado }) {
+            const linhas = (x, y0, n, larg) => Array.from({ length: n }, (_, i) => <rect key={i} x={x} y={y0 + i * 9} width={larg - (i % 2) * 14} height="3.2" rx="1.6" />);
+            return (
+                <svg viewBox="0 0 150 100" className="absolute inset-0 w-full h-full" preserveAspectRatio="none" aria-hidden="true">
+                    <g fill="rgba(255,255,255,.28)" stroke="none">
+                        {lado === 'frente' && documento === 'cnh' && <><rect x="10" y="22" width="34" height="44" rx="3" /><rect x="10" y="10" width="80" height="5" rx="2.5" />{linhas(52, 26, 6, 86)}</>}
+                        {lado === 'frente' && documento === 'rg' && <><rect x="10" y="14" width="34" height="44" rx="3" /><ellipse cx="27" cy="80" rx="10" ry="8" />{linhas(54, 18, 3, 80)}<rect x="54" y="74" width="80" height="4" rx="2" /></>}
+                        {lado === 'verso' && documento === 'cnh' && <>{linhas(10, 14, 8, 88)}<rect x="108" y="40" width="32" height="32" rx="2" /></>}
+                        {lado === 'verso' && documento === 'rg' && <>{linhas(10, 12, 9, 130)}</>}
+                    </g>
+                </svg>
+            );
+        }
+        // Brilho médio e nitidez (variância do Laplaciano) numa versão pequena da foto
+        const qualidadeFoto = (canvas) => {
+            const w = 160, h = Math.max(1, Math.round(canvas.height * 160 / canvas.width));
+            const c = document.createElement('canvas'); c.width = w; c.height = h;
+            const g = c.getContext('2d'); g.drawImage(canvas, 0, 0, w, h);
+            const px = g.getImageData(0, 0, w, h).data;
+            const cinza = new Float32Array(w * h);
+            let soma = 0;
+            for (let i = 0; i < w * h; i++) { const v = 0.299 * px[i * 4] + 0.587 * px[i * 4 + 1] + 0.114 * px[i * 4 + 2]; cinza[i] = v; soma += v; }
+            let m = 0, m2 = 0, n = 0;
+            for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+                const i = y * w + x;
+                const l = 4 * cinza[i] - cinza[i - 1] - cinza[i + 1] - cinza[i - w] - cinza[i + w];
+                m += l; m2 += l * l; n++;
+            }
+            const media = m / n;
+            return { brilho: soma / (w * h), nitidez: m2 / n - media * media };
+        };
+        const canvasParaJpeg = (canvas) => {
+            let lado = 1600, q = 0.85, url = '';
+            for (let i = 0; i < 6; i++) {
+                const k = Math.min(1, lado / Math.max(canvas.width, canvas.height));
+                const c = document.createElement('canvas'); c.width = Math.round(canvas.width * k); c.height = Math.round(canvas.height * k);
+                c.getContext('2d').drawImage(canvas, 0, 0, c.width, c.height);
+                url = c.toDataURL('image/jpeg', q);
+                if (url.length < 900000) return url;
+                lado *= 0.8; q = Math.max(0.6, q - 0.06);
+            }
+            return url;
+        };
+
+        function CameraDoc({ tipo, documento, onFoto, onFechar }) {
+            const videoRef = useRef(null), streamRef = useRef(null), caixaRef = useRef(null), guiaRef = useRef(null), arquivoRef = useRef(null);
+            const [estado, setEstado] = useState('abrindo'); // abrindo | pronta | negada | indisponivel
+            const [previa, setPrevia] = useState(null);
+            const selfie = tipo === 'selfie';
+            const doc = DOCS_ID[documento] || DOCS_ID.rg;
+            useEffect(() => {
+                const antes = document.body.style.overflow; document.body.style.overflow = 'hidden';
+                return () => { document.body.style.overflow = antes; };
+            }, []);
+            const parar = () => { if (streamRef.current) { streamRef.current.getTracks().forEach(t => t.stop()); streamRef.current = null; } };
+            const abrir = async () => {
+                parar(); setEstado('abrindo');
+                try {
+                    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw Object.assign(new Error('x'), { name: 'Indisponivel' });
+                    const s = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: selfie ? 'user' : { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
+                    streamRef.current = s;
+                    if (videoRef.current) { videoRef.current.srcObject = s; await videoRef.current.play().catch(() => {}); }
+                    setEstado('pronta');
+                } catch (e) { setEstado(e && (e.name === 'NotAllowedError' || e.name === 'SecurityError') ? 'negada' : 'indisponivel'); }
+            };
+            useEffect(() => { abrir(); return parar; }, [tipo]);
+
+            const avaliar = (canvas) => {
+                const q = qualidadeFoto(canvas);
+                const avisos = [];
+                if (q.brilho < 55) avisos.push('A foto ficou escura. Procure um lugar mais iluminado.');
+                else if (q.brilho > 225) avisos.push('A foto ficou muito clara. Evite luz direta e reflexo.');
+                if (q.nitidez < 45) avisos.push('A foto parece tremida ou fora de foco. Segure firme e toque na tela para focar.');
+                return avisos;
+            };
+            const capturar = () => {
+                const v = videoRef.current, caixa = caixaRef.current, guia = guiaRef.current;
+                if (!v || !v.videoWidth) return;
+                const cr = caixa.getBoundingClientRect();
+                const k = Math.max(cr.width / v.videoWidth, cr.height / v.videoHeight);
+                const ox = (cr.width - v.videoWidth * k) / 2, oy = (cr.height - v.videoHeight * k) / 2;
+                let sx, sy, sw, sh;
+                if (selfie) {
+                    // Selfie: a área visível inteira (rosto e documento)
+                    sx = -ox / k; sy = -oy / k; sw = cr.width / k; sh = cr.height / k;
+                } else {
+                    // Documento: só o contorno, com uma pequena margem
+                    const gr = guia.getBoundingClientRect();
+                    const mx = gr.width * 0.06, my = gr.height * 0.08;
+                    sx = (gr.left - cr.left - mx - ox) / k; sy = (gr.top - cr.top - my - oy) / k;
+                    sw = (gr.width + 2 * mx) / k; sh = (gr.height + 2 * my) / k;
+                }
+                sx = Math.max(0, sx); sy = Math.max(0, sy); sw = Math.min(v.videoWidth - sx, sw); sh = Math.min(v.videoHeight - sy, sh);
+                const c = document.createElement('canvas'); c.width = Math.round(sw); c.height = Math.round(sh);
+                c.getContext('2d').drawImage(v, sx, sy, sw, sh, 0, 0, c.width, c.height);
+                setPrevia({ url: canvasParaJpeg(c), avisos: avaliar(c) });
+            };
+            const daGaleria = async (file) => {
                 if (!file) return;
-                try { const url = await fotoParaDataUrl(file); setFotos(f => ({ ...f, [tipo]: url })); }
-                catch (e) { alert(e.message); }
+                try {
+                    const url = await fotoParaDataUrl(file);
+                    const img = new Image();
+                    img.onload = () => { const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; c.getContext('2d').drawImage(img, 0, 0); setPrevia({ url, avisos: avaliar(c) }); };
+                    img.src = url;
+                } catch (e) { alert(e.message); }
+            };
+            const titulo = selfie ? 'Selfie com o documento' : `${tipo === 'frente' ? 'Frente' : 'Verso'} ${doc.art} ${doc.nome}`;
+            const dica = selfie ? 'Rosto dentro do oval e o documento aberto no retângulo, os dois bem visíveis' : `Encaixe ${tipo === 'frente' ? doc.dicaFrente : doc.dicaVerso} no contorno, sem reflexo e sem dedos na frente`;
+
+            return ReactDOM.createPortal(
+                <div className="fixed inset-0 z-[200] bg-black text-white flex flex-col" role="dialog" aria-label={titulo}>
+                    <div className="flex items-center justify-between px-4 pt-[max(env(safe-area-inset-top),12px)] pb-3 relative z-10">
+                        <button type="button" onClick={() => { parar(); onFechar(); }} className="w-10 h-10 rounded-full bg-white/10 flex items-center justify-center" aria-label="Fechar"><Icon name="x" className="w-5 h-5" /></button>
+                        <p className="text-sm font-semibold">{titulo}</p>
+                        <span className="w-10"></span>
+                    </div>
+
+                    {previa ? (
+                        <div className="flex-1 flex flex-col items-center justify-center px-5 gap-4 overflow-y-auto">
+                            <img src={previa.url} alt="Prévia" className="max-h-[55vh] max-w-full rounded-lg border border-white/20" />
+                            {previa.avisos.length > 0 ? (
+                                <div className="w-full max-w-md bg-amber-500/15 border border-amber-400/40 text-amber-200 rounded-lg p-3 text-sm space-y-1">{previa.avisos.map(a => <p key={a}>{a}</p>)}</div>
+                            ) : <p className="text-sm text-white/80">Confira se dá para ler tudo e se não tem reflexo.</p>}
+                            <div className="w-full max-w-md grid grid-cols-2 gap-3 pb-[max(env(safe-area-inset-bottom),16px)]">
+                                <button type="button" onClick={() => { setPrevia(null); if (estado !== 'pronta') abrir(); }} className="py-3.5 rounded-md border border-white/30 text-xs font-bold uppercase tracking-widest">Tirar de novo</button>
+                                <button type="button" onClick={() => { parar(); onFoto(previa.url); }} className="py-3.5 rounded-md bg-elora-gold text-xs font-bold uppercase tracking-widest">Usar esta foto</button>
+                            </div>
+                        </div>
+                    ) : (
+                        <>
+                            <div ref={caixaRef} className="relative flex-1 overflow-hidden">
+                                <video ref={videoRef} playsInline muted autoPlay className={`absolute inset-0 w-full h-full object-cover ${selfie ? '-scale-x-100' : ''}`}></video>
+                                {estado === 'pronta' && (
+                                    <div className="absolute inset-0 flex flex-col items-center justify-center px-[7%] pointer-events-none">
+                                        {selfie ? (
+                                            <div ref={guiaRef} className="relative w-full max-w-sm" style={{ aspectRatio: '3 / 4' }}>
+                                                <div className="absolute left-1/2 -translate-x-1/2 top-0 w-[58%] h-[56%] rounded-[50%] border-[3px] border-white shadow-[0_0_0_9999px_rgba(0,0,0,.5)]"></div>
+                                                <div className="absolute left-1/2 -translate-x-1/2 bottom-0 w-[70%] rounded-lg border-[3px] border-dashed border-elora-gold" style={{ aspectRatio: String(doc.proporcao) }}><span className="absolute -top-6 left-0 right-0 text-center text-[11px] font-semibold text-elora-gold">documento aqui</span></div>
+                                            </div>
+                                        ) : (
+                                            <div ref={guiaRef} className="relative w-full max-w-md rounded-xl border-[3px] border-white shadow-[0_0_0_9999px_rgba(0,0,0,.55)]" style={{ aspectRatio: String(doc.proporcao) }}>
+                                                <DesenhoDoc documento={documento} lado={tipo} />
+                                                {['top-0 left-0 border-t-4 border-l-4 rounded-tl-xl', 'top-0 right-0 border-t-4 border-r-4 rounded-tr-xl', 'bottom-0 left-0 border-b-4 border-l-4 rounded-bl-xl', 'bottom-0 right-0 border-b-4 border-r-4 rounded-br-xl'].map(cl => <span key={cl} className={`absolute w-7 h-7 -m-[3px] border-elora-gold ${cl}`}></span>)}
+                                            </div>
+                                        )}
+                                        <p className="mt-5 text-center text-sm font-medium max-w-xs drop-shadow">{dica}</p>
+                                    </div>
+                                )}
+                                {estado === 'abrindo' && <div className="absolute inset-0 flex items-center justify-center"><Icon name="loader-2" className="w-8 h-8 animate-spin" /></div>}
+                                {(estado === 'negada' || estado === 'indisponivel') && (
+                                    <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-8 gap-4">
+                                        <Icon name="camera-off" className="w-10 h-10 text-white/60" />
+                                        <p className="text-sm text-white/90">{estado === 'negada' ? 'O acesso à câmera foi bloqueado. Libere a câmera para este site nas configurações do navegador, ou tire a foto pelo app de câmera.' : 'Não conseguimos abrir a câmera aqui. Tire a foto pelo app de câmera do celular.'}</p>
+                                        <div className="flex flex-col gap-2 w-full max-w-xs">
+                                            {estado === 'negada' && <button type="button" onClick={abrir} className="py-3 rounded-md border border-white/30 text-xs font-bold uppercase tracking-widest">Tentar de novo</button>}
+                                            <button type="button" onClick={() => arquivoRef.current && arquivoRef.current.click()} className="py-3 rounded-md bg-elora-gold text-xs font-bold uppercase tracking-widest">Tirar pelo app de câmera</button>
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
+                            <div className="flex items-center justify-between px-8 pt-5 pb-[max(env(safe-area-inset-bottom),20px)]">
+                                <button type="button" onClick={() => arquivoRef.current && arquivoRef.current.click()} className="w-12 h-12 rounded-full bg-white/10 flex items-center justify-center" aria-label="Escolher da galeria"><Icon name="image" className="w-5 h-5" /></button>
+                                <button type="button" onClick={capturar} disabled={estado !== 'pronta'} className="w-[72px] h-[72px] rounded-full border-4 border-white flex items-center justify-center disabled:opacity-40" aria-label="Tirar foto"><span className="w-14 h-14 rounded-full bg-white"></span></button>
+                                <span className="w-12"></span>
+                            </div>
+                        </>
+                    )}
+                    <input ref={arquivoRef} type="file" accept="image/*" capture={selfie ? 'user' : 'environment'} className="hidden" onChange={e => { daGaleria(e.target.files && e.target.files[0]); e.target.value = ''; }} />
+                </div>,
+                document.body
+            );
+        }
+
+        // ===== ENVIO DAS FOTOS (passo a passo) =====
+        function EnvioIdentidade({ c, onEnviado, darkMode }) {
+            const [documento, setDocumento] = useState(c.identidade.documento || '');
+            const [fotos, setFotos] = useState({ frente: null, verso: null, selfie: null });
+            const [passo, setPasso] = useState(c.identidade.documento ? 'frente' : 'doc');
+            const [camera, setCamera] = useState(null);
+            const [enviando, setEnviando] = useState('');
+            const [erro, setErro] = useState('');
+            const doc = DOCS_ID[documento];
+            const PASSOS = ['doc', 'frente', 'verso', 'selfie', 'revisar'];
+            const idx = PASSOS.indexOf(passo);
+            const ir = (p) => { setErro(''); setPasso(p); };
+            const recebeu = (tipo, url) => {
+                const n = { ...fotos, [tipo]: url };
+                setFotos(n); setCamera(null);
+                ir(['frente', 'verso', 'selfie'].find(t => !n[t]) || 'revisar');
             };
             const enviar = async () => {
-                if (!fotos.frente || !fotos.verso || !fotos.selfie) return alert('Tire as três fotos antes de enviar.');
+                if (!fotos.frente || !fotos.verso || !fotos.selfie) return setErro('Faltam fotos.');
+                setErro('');
                 try {
-                    for (const [tipo, rotulo] of itens) { setEnviando(`Enviando ${rotulo.toLowerCase()}...`); await chamarCrediario('enviar-foto', { id: c.id, tipo, foto: fotos[tipo] }); }
+                    const rot = { frente: 'frente do documento', verso: 'verso do documento', selfie: 'selfie' };
+                    for (const tipo of ['frente', 'verso', 'selfie']) { setEnviando(`Enviando ${rot[tipo]}...`); await chamarCrediario('enviar-foto', { id: c.id, tipo, foto: fotos[tipo] }); }
                     setEnviando('Finalizando...');
-                    const r = await chamarCrediario('concluir-identidade', { id: c.id });
+                    const r = await chamarCrediario('concluir-identidade', { id: c.id, documento });
                     if (r && r.url) { setEnviando('Abrindo o pagamento da entrada...'); window.location.href = r.url; return; }
                     await onEnviado();
-                } catch (e) { alert(e.message); }
+                } catch (e) { setErro(e.message); }
                 setEnviando('');
             };
+            const caixa = 'border border-slate-200 dark:border-slate-700 rounded-lg p-4';
+            const btn = "bg-elora-gold text-white px-6 py-3.5 text-xs font-bold uppercase tracking-widest rounded-md hover:bg-slate-900 transition-colors disabled:opacity-60 w-full sm:w-auto";
+            const passoFoto = (tipo) => {
+                const titulo = tipo === 'selfie' ? 'Selfie segurando o documento' : `${tipo === 'frente' ? 'Frente' : 'Verso'} ${doc.art} ${doc.nome}`;
+                const texto = tipo === 'selfie' ? 'Segure o documento aberto ao lado do rosto. Seu rosto e o documento precisam aparecer bem.' : `Coloque o documento numa mesa, em lugar claro, e encaixe ${tipo === 'frente' ? doc.dicaFrente : doc.dicaVerso} no contorno.`;
+                return (
+                    <div className="space-y-4 animate-fade-in">
+                        <div>
+                            <p className="text-base font-semibold">{titulo}</p>
+                            <p className="text-sm text-slate-500 mt-1">{texto}</p>
+                        </div>
+                        {fotos[tipo] ? <img src={fotos[tipo]} alt={titulo} className="w-full max-h-56 object-contain rounded-lg bg-slate-100 dark:bg-slate-800" /> : (
+                            <div className="relative mx-auto w-full max-w-xs rounded-xl bg-slate-800 overflow-hidden" style={{ aspectRatio: tipo === 'selfie' ? '4 / 3' : String(doc.proporcao) }}>
+                                {tipo === 'selfie' ? (
+                                    <div className="absolute inset-0 flex items-center justify-center gap-3"><Icon name="scan-face" className="w-14 h-14 text-white/40" /><div className="w-20 rounded border-2 border-dashed border-elora-gold/70" style={{ aspectRatio: String(doc.proporcao) }}></div></div>
+                                ) : <div className="absolute inset-3 rounded-lg border-2 border-white/70"><DesenhoDoc documento={documento} lado={tipo} /></div>}
+                            </div>
+                        )}
+                        <ul className="text-xs text-slate-500 space-y-1">
+                            <li className="flex gap-2"><Icon name="sun" className="w-4 h-4 text-elora-gold shrink-0" /> Lugar bem iluminado, sem reflexo de luz no documento</li>
+                            <li className="flex gap-2"><Icon name="scan" className="w-4 h-4 text-elora-gold shrink-0" /> {tipo === 'selfie' ? 'Sem óculos escuros, boné ou máscara' : 'Documento inteiro, sem cortar as bordas, fora do plástico'}</li>
+                            <li className="flex gap-2"><Icon name="monitor-off" className="w-4 h-4 text-elora-gold shrink-0" /> Não vale foto de outra tela ou de cópia</li>
+                        </ul>
+                        <div className="flex flex-col sm:flex-row gap-2">
+                            <button type="button" onClick={() => setCamera(tipo)} className={btn}><span className="inline-flex items-center gap-2 justify-center"><Icon name="camera" className="w-4 h-4" /> {fotos[tipo] ? 'Tirar de novo' : 'Abrir a câmera'}</span></button>
+                            {fotos[tipo] && <button type="button" onClick={() => ir(PASSOS[idx + 1])} className="border border-slate-300 dark:border-slate-600 px-6 py-3.5 text-xs font-bold uppercase tracking-widest rounded-md">Continuar</button>}
+                        </div>
+                    </div>
+                );
+            };
+
             return (
                 <div className="space-y-4">
                     {c.identidade.status === 'reenviar' ? (
                         <div className="text-sm bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300 rounded-md p-3"><strong>Precisamos de novas fotos:</strong> {c.identidade.motivo}</div>
-                    ) : (
-                        <p className="text-sm text-slate-600 dark:text-slate-300">{c.status === 'Aguardando fotos' ? <><strong>Primeiro passo:</strong> confirme que é você enviando 3 fotos. Em seguida você paga a entrada e nós conferimos tudo em até 10 minutos (seg. a sáb., horário comercial).</> : <>Envie 3 fotos para confirmarmos que é você. Conferimos em até 10 minutos (seg. a sáb., horário comercial).</>}</p>
+                    ) : passo === 'doc' && (
+                        <p className="text-sm text-slate-600 dark:text-slate-300">{c.status === 'Aguardando fotos' ? <><strong>Primeiro passo:</strong> confirme que é você com 3 fotos rápidas. Depois você paga a entrada no PIX e nós conferimos tudo em até 10 minutos (seg. a sáb., horário comercial).</> : <>Envie 3 fotos para confirmarmos que é você.</>}</p>
                     )}
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                        {itens.map(([tipo, rotulo, dica, cam]) => (
-                            <label key={tipo} className={`block border-2 border-dashed rounded-lg p-3 cursor-pointer transition-colors ${fotos[tipo] ? 'border-emerald-400' : 'border-slate-300 dark:border-slate-600 hover:border-elora-gold'}`}>
-                                <input type="file" accept="image/*" capture={cam} className="sr-only" onChange={e => escolher(tipo, e.target.files && e.target.files[0])} />
-                                {fotos[tipo] ? <img src={fotos[tipo]} alt={rotulo} className="w-full h-32 object-cover rounded-md mb-2" /> : (
-                                    <div className="h-32 rounded-md bg-slate-50 dark:bg-slate-800/50 flex items-center justify-center mb-2"><Icon name={tipo === 'selfie' ? 'scan-face' : 'id-card'} className="w-10 h-10 text-slate-300" /></div>
-                                )}
-                                <p className="text-sm font-semibold flex items-center gap-1.5">{fotos[tipo] && <Icon name="check-circle-2" className="w-4 h-4 text-emerald-500" />}{rotulo}</p>
-                                <p className="text-[11px] text-slate-500 leading-snug mt-0.5">{fotos[tipo] ? 'Toque para tirar de novo.' : dica}</p>
-                            </label>
-                        ))}
+
+                    {passo !== 'doc' && (
+                        <div className="flex items-center gap-2">
+                            {['frente', 'verso', 'selfie'].map((t, i) => (
+                                <div key={t} className={`flex-1 h-1.5 rounded-full ${fotos[t] ? 'bg-emerald-500' : passo === t ? 'bg-elora-gold' : 'bg-slate-200 dark:bg-slate-700'}`}></div>
+                            ))}
+                            <span className="text-[10px] text-slate-400 uppercase tracking-widest ml-1">{passo === 'revisar' ? 'Revisar' : `Foto ${['frente', 'verso', 'selfie'].indexOf(passo) + 1} de 3`}</span>
+                        </div>
+                    )}
+
+                    <div className={caixa}>
+                        {passo === 'doc' && (
+                            <div className="space-y-3 animate-fade-in">
+                                <p className="text-base font-semibold">Qual documento com foto você vai usar?</p>
+                                <div className="grid grid-cols-2 gap-3">
+                                    {Object.entries(DOCS_ID).map(([k, d]) => (
+                                        <button key={k} type="button" onClick={() => { setDocumento(k); setFotos({ frente: null, verso: null, selfie: null }); ir('frente'); }} className={`text-left border-2 rounded-xl p-4 transition-colors ${documento === k ? 'border-elora-gold bg-elora-gold/5' : 'border-slate-200 dark:border-slate-700 hover:border-elora-gold'}`}>
+                                            <div className="relative w-full rounded-md bg-slate-800 mb-3" style={{ aspectRatio: String(d.proporcao) }}><div className="absolute inset-2 rounded border border-white/60"><DesenhoDoc documento={k} lado="frente" /></div></div>
+                                            <p className="text-sm font-bold">{d.nome}</p>
+                                            <p className="text-[11px] text-slate-500">{k === 'rg' ? 'Identidade ou nova CIN' : 'Carteira de motorista'}</p>
+                                        </button>
+                                    ))}
+                                </div>
+                                <p className="text-[11px] text-slate-400">O documento precisa ser seu, original e dentro da validade.</p>
+                            </div>
+                        )}
+                        {['frente', 'verso', 'selfie'].includes(passo) && doc && passoFoto(passo)}
+                        {passo === 'revisar' && (
+                            <div className="space-y-4 animate-fade-in">
+                                <p className="text-base font-semibold">Confira as fotos</p>
+                                <div className="grid grid-cols-3 gap-2">
+                                    {[['frente', 'Frente'], ['verso', 'Verso'], ['selfie', 'Selfie']].map(([t, r]) => (
+                                        <button key={t} type="button" onClick={() => setCamera(t)} className="text-left">
+                                            <img src={fotos[t]} alt={r} className="w-full h-24 object-cover rounded-md border border-slate-200 dark:border-slate-700" />
+                                            <p className="text-[11px] font-semibold mt-1">{r}</p>
+                                            <p className="text-[10px] text-elora-gold">Refazer</p>
+                                        </button>
+                                    ))}
+                                </div>
+                                <p className="text-[11px] text-slate-400 flex gap-1.5"><Icon name="lock" className="w-3.5 h-3.5 shrink-0" /> As fotos ficam em área restrita, só a equipe da Elora vê, e são apagadas 90 dias após a análise.</p>
+                                <button type="button" onClick={enviar} disabled={!!enviando} className={btn}>{enviando || (c.status === 'Aguardando fotos' ? 'Enviar e pagar a entrada' : 'Enviar fotos para análise')}</button>
+                            </div>
+                        )}
                     </div>
-                    <p className="text-[11px] text-slate-400">As fotos ficam em área restrita, só a equipe da Elora vê, e são apagadas 90 dias após a análise.</p>
-                    <button onClick={enviar} disabled={!!enviando} className="bg-elora-gold text-white px-6 py-3 text-xs font-bold uppercase tracking-widest rounded-md hover:bg-slate-900 transition-colors disabled:opacity-60">{enviando || (c.status === 'Aguardando fotos' ? 'Enviar fotos e ir para a entrada' : 'Enviar fotos para análise')}</button>
+                    {erro && <p role="alert" className="text-sm text-red-700 dark:text-red-400 bg-red-50 dark:bg-red-900/20 rounded-md p-3">{erro}</p>}
+                    {idx > 0 && !enviando && <button type="button" onClick={() => ir(PASSOS[idx - 1])} className="text-xs text-slate-400 hover:text-elora-gold flex items-center gap-1"><Icon name="arrow-left" className="w-3.5 h-3.5" /> Voltar</button>}
+                    {camera && <CameraDoc tipo={camera} documento={documento} onFoto={(url) => recebeu(camera, url)} onFechar={() => setCamera(null)} />}
+                </div>
+            );
+        }
+
+        // ===== PIX DA ENTRADA DENTRO DO SITE =====
+        function PixEntrada({ c, onPago }) {
+            const [pix, setPix] = useState(null);
+            const [erro, setErro] = useState('');
+            const [copiado, setCopiado] = useState(false);
+            const [verificando, setVerificando] = useState(false);
+            const carregar = async () => {
+                setErro('');
+                try { setPix(await chamarCrediario('pix-entrada', { id: c.id })); }
+                catch (e) { setErro(e.message); }
+            };
+            useEffect(() => { carregar(); }, [c.id]);
+            const conferir = async (manual) => {
+                if (manual) setVerificando(true);
+                try {
+                    const r = await chamarCrediario('confirmar-pagamento', { order_nsu: c.entradaNsu });
+                    if (r.resultado === 'entrada' || r.resultado === 'já processado') { await onPago(); return true; }
+                    if (manual) setErro('Ainda não recebemos o PIX. Se você acabou de pagar, espere alguns segundos: a confirmação chega sozinha.');
+                } catch (e) { if (manual) setErro(e.message); }
+                finally { if (manual) setVerificando(false); }
+                return false;
+            };
+            // Confere sozinho a cada 6 segundos enquanto a tela está aberta (até 20 minutos)
+            useEffect(() => {
+                if (!c.entradaNsu) return;
+                let n = 0;
+                const t = setInterval(() => { if (document.hidden) return; if (++n > 200) return clearInterval(t); conferir(false); }, 6000);
+                return () => clearInterval(t);
+            }, [c.entradaNsu]);
+            const copiar = async () => {
+                try { await navigator.clipboard.writeText(pix.copiaecola); }
+                catch (e) { const ta = document.createElement('textarea'); ta.value = pix.copiaecola; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); }
+                setCopiado(true); setTimeout(() => setCopiado(false), 2500);
+            };
+            if (pix && !pix.imagem && pix.link) return <a href={pix.link} className="inline-block bg-elora-gold text-white px-6 py-3 text-xs font-bold uppercase tracking-widest rounded-md">Pagar entrada</a>;
+            return (
+                <div className="space-y-4">
+                    <p className="text-sm text-slate-600 dark:text-slate-300"><strong>Fotos recebidas!</strong> Agora pague a entrada no PIX. Assim que cair, conferimos suas fotos e analisamos o crédito.</p>
+                    <div className="border border-slate-200 dark:border-slate-700 rounded-xl p-4 sm:p-5 text-center">
+                        <p className="text-[10px] text-slate-400 uppercase tracking-widest font-semibold">Entrada no PIX</p>
+                        <p className="font-serif text-3xl text-elora-gold mt-1">{brl(c.valores.entrada)}</p>
+                        {!pix && !erro && <div className="h-56 flex items-center justify-center"><Icon name="loader-2" className="w-7 h-7 animate-spin text-elora-gold" /></div>}
+                        {pix && pix.imagem && (
+                            <>
+                                <img src={pix.imagem} alt="QR Code do PIX" className="w-52 h-52 mx-auto my-4 rounded-lg bg-white p-2" />
+                                <button type="button" onClick={copiar} className="w-full bg-elora-gold text-white py-3.5 text-xs font-bold uppercase tracking-widest rounded-md flex items-center justify-center gap-2"><Icon name={copiado ? 'check' : 'copy'} className="w-4 h-4" /> {copiado ? 'Código copiado!' : 'Copiar código PIX'}</button>
+                                <p className="text-[11px] text-slate-500 mt-3 text-left leading-relaxed">No celular: toque em <strong>Copiar código PIX</strong>, abra o app do seu banco, escolha <strong>PIX copia e cola</strong> e cole o código. No computador: leia o QR Code com o app do banco.</p>
+                                <p className="text-[11px] text-slate-500 mt-2 text-left">O PIX precisa sair de uma conta no seu nome ({c.identidade && c.identidade.documento ? 'mesmo CPF do documento' : 'mesmo CPF do cadastro'}).</p>
+                            </>
+                        )}
+                        <div className="flex items-center justify-center gap-2 text-xs text-slate-500 mt-4"><span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span> Aguardando o pagamento... esta tela atualiza sozinha</div>
+                    </div>
+                    {erro && <p role="alert" className="text-sm text-red-700 dark:text-red-400 bg-red-50 dark:bg-red-900/20 rounded-md p-3">{erro} {!pix && <button type="button" onClick={carregar} className="underline font-semibold ml-1">Tentar de novo</button>}</p>}
+                    <button type="button" onClick={() => conferir(true)} disabled={verificando} className="text-xs font-semibold text-elora-gold disabled:opacity-60">{verificando ? 'Verificando...' : 'Já paguei'}</button>
+                    <p className="text-[11px] text-slate-400">Sem pagamento em 24h, o pedido é cancelado.</p>
+                </div>
+            );
+        }
+
+        // ===== ASSINATURA COM O DEDO =====
+        function AssinaturaCanvas({ onChange, darkMode }) {
+            const ref = useRef(null), traco = useRef({ desenhando: false, ultimo: null, comprimento: 0 });
+            const [vazia, setVazia] = useState(true);
+            const preparar = () => {
+                const cv = ref.current; if (!cv) return;
+                const dpr = Math.min(2, window.devicePixelRatio || 1);
+                const r = cv.getBoundingClientRect();
+                cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr);
+                const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+                g.lineCap = 'round'; g.lineJoin = 'round'; g.lineWidth = 2.4; g.strokeStyle = '#0A1128';
+                traco.current.comprimento = 0; setVazia(true); onChange(null);
+            };
+            useEffect(() => { preparar(); }, []);
+            const ponto = (e) => { const r = ref.current.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+            const inicio = (e) => { e.preventDefault(); ref.current.setPointerCapture && ref.current.setPointerCapture(e.pointerId); traco.current.desenhando = true; traco.current.ultimo = ponto(e); const g = ref.current.getContext('2d'); g.beginPath(); g.arc(traco.current.ultimo.x, traco.current.ultimo.y, 1.1, 0, Math.PI * 2); g.fillStyle = '#0A1128'; g.fill(); };
+            const mover = (e) => {
+                if (!traco.current.desenhando) return;
+                e.preventDefault();
+                const p = ponto(e), u = traco.current.ultimo, g = ref.current.getContext('2d');
+                g.beginPath(); g.moveTo(u.x, u.y); g.quadraticCurveTo(u.x, u.y, (u.x + p.x) / 2, (u.y + p.y) / 2); g.lineTo(p.x, p.y); g.stroke();
+                traco.current.comprimento += Math.hypot(p.x - u.x, p.y - u.y); traco.current.ultimo = p;
+            };
+            const fim = () => {
+                if (!traco.current.desenhando) return;
+                traco.current.desenhando = false;
+                const valida = traco.current.comprimento > 120;
+                setVazia(!valida);
+                onChange(valida ? ref.current.toDataURL('image/png') : null);
+            };
+            return (
+                <div>
+                    <div className="relative rounded-lg border-2 border-dashed border-slate-300 dark:border-slate-600 bg-white overflow-hidden">
+                        <canvas ref={ref} className="block w-full h-44 touch-none cursor-crosshair" onPointerDown={inicio} onPointerMove={mover} onPointerUp={fim} onPointerLeave={fim} onPointerCancel={fim}></canvas>
+                        <div className="pointer-events-none absolute left-6 right-6 bottom-10 border-b border-slate-300"></div>
+                        {vazia && <p className="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 text-center text-sm text-slate-300">Assine aqui com o dedo</p>}
+                    </div>
+                    <div className="flex justify-between items-center mt-1.5">
+                        <p className="text-[11px] text-slate-400">Use o dedo (no celular) ou o mouse.</p>
+                        <button type="button" onClick={preparar} className="text-xs font-semibold text-elora-gold">Limpar</button>
+                    </div>
+                </div>
+            );
+        }
+
+        // ===== AVISOS NO CELULAR (Web Push) =====
+        const b64ParaBytes = (b64) => { const p = '='.repeat((4 - b64.length % 4) % 4); const raw = atob((b64 + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(raw, ch => ch.charCodeAt(0)); };
+        const ehIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+        const appInstalado = () => (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true;
+        const pushSuportado = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+        const registrarSW = () => navigator.serviceWorker.register('/sw.js');
+
+        function AvisosBotao({ email, compacto }) {
+            const [estado, setEstado] = useState('verificando');
+            const [ocupado, setOcupado] = useState(false);
+            const [ajudaIOS, setAjudaIOS] = useState(false);
+            useEffect(() => {
+                (async () => {
+                    if (!pushSuportado()) return setEstado(ehIOS() && !appInstalado() ? 'ios' : 'indisponivel');
+                    if (Notification.permission === 'denied') return setEstado('negado');
+                    try {
+                        const reg = await navigator.serviceWorker.getRegistration('/');
+                        const sub = reg && await reg.pushManager.getSubscription();
+                        setEstado(sub && Notification.permission === 'granted' ? 'ativo' : 'desligado');
+                    } catch (e) { setEstado('desligado'); }
+                })();
+            }, []);
+            const ativar = async () => {
+                setOcupado(true);
+                try {
+                    const reg = await registrarSW();
+                    await navigator.serviceWorker.ready;
+                    const perm = await Notification.requestPermission();
+                    if (perm !== 'granted') { setEstado(perm === 'denied' ? 'negado' : 'desligado'); setOcupado(false); return; }
+                    const { chave } = await chamarCrediario('push-chave');
+                    if (!chave) throw new Error('Avisos indisponíveis no momento.');
+                    let sub = await reg.pushManager.getSubscription();
+                    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ParaBytes(chave) });
+                    await chamarCrediario('push-inscrever', { inscricao: sub.toJSON(), navegador: navigator.userAgent.slice(0, 180) });
+                    setEstado('ativo');
+                    chamarCrediario('push-teste').catch(() => {});
+                } catch (e) { alert(e.message || 'Não foi possível ativar os avisos neste aparelho.'); }
+                setOcupado(false);
+            };
+            const textoEmail = email ? <> Também mandamos por e-mail para <strong>{email}</strong>.</> : null;
+            if (estado === 'verificando') return null;
+            const base = 'flex items-start gap-3 rounded-lg p-3 text-xs border';
+            if (estado === 'ativo') return <div className={`${base} border-emerald-200 dark:border-emerald-900/50 bg-emerald-50 dark:bg-emerald-900/10 text-emerald-800 dark:text-emerald-300`}><Icon name="bell-ring" className="w-4 h-4 shrink-0 mt-0.5" /><p><strong>Avisos ativados neste aparelho.</strong> Você recebe a resposta na hora.{textoEmail}</p></div>;
+            if (estado === 'ios') return (
+                <div className={`${base} border-slate-200 dark:border-slate-700`}>
+                    <Icon name="bell" className="w-4 h-4 shrink-0 mt-0.5 text-elora-gold" />
+                    <div>
+                        <p><strong>Quer receber o aviso no iPhone?</strong>{textoEmail}</p>
+                        {!ajudaIOS ? <button type="button" onClick={() => setAjudaIOS(true)} className="text-elora-gold font-semibold mt-1">Ver como ativar</button> : (
+                            <ol className="list-decimal ml-4 mt-2 space-y-1 text-slate-600 dark:text-slate-300">
+                                <li>No Safari, toque em <strong>Compartilhar</strong> <Icon name="share" className="w-3.5 h-3.5 inline -mt-0.5" /> embaixo da tela.</li>
+                                <li>Escolha <strong>Adicionar à Tela de Início</strong>.</li>
+                                <li>Abra a Elora pelo ícone novo, entre em Minha Conta e toque em <strong>Ativar avisos</strong>.</li>
+                            </ol>
+                        )}
+                    </div>
+                </div>
+            );
+            if (estado === 'negado') return <div className={`${base} border-slate-200 dark:border-slate-700`}><Icon name="bell-off" className="w-4 h-4 shrink-0 mt-0.5 text-slate-400" /><p>Os avisos estão bloqueados neste navegador. Para ativar, libere as notificações deste site nas configurações.{textoEmail}</p></div>;
+            if (estado === 'indisponivel') return email ? <div className={`${base} border-slate-200 dark:border-slate-700`}><Icon name="mail" className="w-4 h-4 shrink-0 mt-0.5 text-elora-gold" /><p>Avisamos por e-mail para <strong>{email}</strong> assim que tivermos a resposta.</p></div> : null;
+            return (
+                <div className={`${base} border-elora-gold/40 bg-elora-gold/5`}>
+                    <Icon name="bell" className="w-5 h-5 shrink-0 text-elora-gold" />
+                    <div className="flex-1">
+                        <p className="text-sm font-semibold">{compacto ? 'Lembretes das parcelas no celular' : 'Receba a resposta na hora'}</p>
+                        <p className="mt-0.5 text-slate-600 dark:text-slate-300">{compacto ? 'Avisamos antes de cada vencimento.' : 'Avisamos neste aparelho, mesmo com o site fechado.'}{textoEmail}</p>
+                        <button type="button" onClick={ativar} disabled={ocupado} className="mt-3 w-full sm:w-auto bg-elora-gold text-white px-5 py-3 rounded-md text-[11px] font-bold uppercase tracking-widest disabled:opacity-60 inline-flex items-center justify-center gap-2"><Icon name="bell-ring" className="w-4 h-4" /> {ocupado ? 'Ativando...' : 'Ativar avisos'}</button>
+                    </div>
+                </div>
+            );
+        }
+
+        // ===== CONTRATO: DATA DA 1ª PARCELA + ASSINATURA =====
+        function AssinarContrato({ c, onAssinado, darkMode }) {
+            const [ct, setCt] = useState(null);
+            const [data, setData] = useState('');
+            const [carregando, setCarregando] = useState(true);
+            const [nome, setNome] = useState('');
+            const [li, setLi] = useState(false);
+            const [assinatura, setAssinatura] = useState(null);
+            const [verTexto, setVerTexto] = useState(false);
+            const [erro, setErro] = useState('');
+            const [enviando, setEnviando] = useState(false);
+            const buscar = async (d) => {
+                setCarregando(true); setErro('');
+                try { const r = await chamarCrediario('contrato', { id: c.id, primeiroVencimento: d || undefined }); setCt(r); setData(r.primeiroVencimento); }
+                catch (e) { setErro(e.message); }
+                setCarregando(false);
+            };
+            useEffect(() => { buscar(''); }, [c.id]);
+            const somaDias = (n) => { const b = new Date(Date.now() - 3 * 3600 * 1000); return new Date(Date.UTC(b.getUTCFullYear(), b.getUTCMonth(), b.getUTCDate() + n)).toISOString().slice(0, 10); };
+            const atalhos = [7, 10, 15, 20, 30].map(n => somaDias(n));
+            const assinar = async () => {
+                setErro('');
+                if (!assinatura) return setErro('Faça sua assinatura com o dedo no quadro.');
+                if (!nome.trim()) return setErro('Digite seu nome completo.');
+                if (!li) return setErro('Marque que leu e concorda com o contrato.');
+                setEnviando(true);
+                try {
+                    await chamarCrediario('aceitar-contrato', { id: c.id, nome, hash: ct.hash, primeiroVencimento: data, assinatura });
+                    await onAssinado();
+                } catch (e) { setErro(e.message); if (e.status === 409) buscar(data); }
+                setEnviando(false);
+            };
+            const campo = `w-full ${darkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-slate-50 border-slate-200'} border p-3 text-base sm:text-sm outline-none focus:border-elora-gold rounded-md`;
+            const rot = 'block text-[10px] text-slate-400 uppercase tracking-widest mb-2 font-semibold';
+            const diaSemana = (iso) => new Date(`${iso}T12:00:00Z`).toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit', timeZone: 'UTC' });
+            if (!ct && carregando) return <div className="py-6 flex justify-center"><Icon name="loader-2" className="w-6 h-6 animate-spin text-elora-gold" /></div>;
+            if (!ct) return <p className="text-sm text-red-600">{erro} <button type="button" onClick={() => buscar('')} className="underline">Tentar de novo</button></p>;
+            return (
+                <div className="space-y-6">
+                    <p className="text-sm text-slate-600 dark:text-slate-300"><strong className="text-emerald-600">Crediário aprovado!</strong> Falta pouco: escolha quando quer pagar a 1ª parcela e assine o contrato.</p>
+
+                    <div>
+                        <p className={rot}>1. Quando você quer pagar a 1ª parcela?</p>
+                        <div className="flex flex-wrap gap-2 mb-3">
+                            {atalhos.map(d => (
+                                <button key={d} type="button" onClick={() => buscar(d)} className={`px-3 py-2 rounded-md text-xs font-semibold border capitalize transition-colors ${data === d ? 'bg-elora-gold border-elora-gold text-white' : 'border-slate-300 dark:border-slate-600 hover:border-elora-gold'}`}>{diaSemana(d)}</button>
+                            ))}
+                        </div>
+                        <label className="text-xs text-slate-500 flex items-center gap-2">Ou escolha outro dia:
+                            <input type="date" value={data} min={ct.limites && ct.limites.min} max={ct.limites && ct.limites.max} onChange={e => e.target.value && buscar(e.target.value)} className={`${campo} w-auto py-2`} />
+                        </label>
+                        <p className="text-[11px] text-slate-400 mt-1">Até 30 dias a partir de hoje. As outras parcelas vencem no mesmo dia dos meses seguintes.</p>
+                        <div className={`mt-3 rounded-lg border border-slate-200 dark:border-slate-700 divide-y divide-slate-100 dark:divide-slate-800 ${carregando ? 'opacity-50' : ''}`}>
+                            {(ct.parcelas || []).map(p => (
+                                <div key={p.n} className="flex justify-between px-4 py-2.5 text-sm"><span>{p.n}ª parcela · <span className="text-slate-500">{dataBR(p.vencimento)}</span></span><strong>{brl(p.valor)}</strong></div>
+                            ))}
+                        </div>
+                    </div>
+
+                    <div>
+                        <p className={rot}>2. Leia o contrato</p>
+                        <div className="text-xs text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/50 rounded-md p-3 space-y-1">
+                            <p>• Juros 0%: você paga {brl(c.valores.total)} no total (entrada + parcelas).</p>
+                            <p>• Atraso: multa de 2% + juros de 1% ao mês. Pode antecipar parcelas sem custo.</p>
+                            <p>• Parcela vencida e não paga pode ir para o Serasa/SPC, sempre com aviso antes.</p>
+                        </div>
+                        <button type="button" onClick={() => setVerTexto(v => !v)} className="text-xs font-semibold text-elora-gold mt-2">{verTexto ? 'Esconder o contrato completo' : 'Ler o contrato completo'}</button>
+                        {verTexto && <pre className="mt-2 whitespace-pre-wrap font-sans text-xs leading-relaxed bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-md p-4 max-h-80 overflow-y-auto">{ct.texto}</pre>}
+                    </div>
+
+                    <div className="space-y-3">
+                        <p className={rot}>3. Assine</p>
+                        <AssinaturaCanvas onChange={(v) => { setAssinatura(v); if (v) setErro(''); }} darkMode={darkMode} />
+                        <div><label className="block text-[11px] text-slate-500 mb-1">Seu nome completo, como no documento</label><input value={nome} onChange={e => setNome(e.target.value)} autoComplete="name" className={campo} placeholder={c.cliente && c.cliente.nome ? '' : 'Nome completo'} /></div>
+                        <label className="flex gap-3 text-xs cursor-pointer"><input type="checkbox" checked={li} onChange={e => setLi(e.target.checked)} className="mt-0.5 w-5 h-5 accent-elora-gold shrink-0" /><span>Li o contrato e concordo com todas as condições.</span></label>
+                    </div>
+                    {erro && <p role="alert" className="text-sm text-red-700 dark:text-red-400 bg-red-50 dark:bg-red-900/20 rounded-md p-3">{erro}</p>}
+                    <button type="button" onClick={assinar} disabled={enviando || carregando} className="w-full sm:w-auto bg-elora-gold text-white px-8 py-4 text-xs font-bold uppercase tracking-widest rounded-md hover:bg-slate-900 transition-colors disabled:opacity-60">{enviando ? 'Registrando...' : 'Assinar contrato'}</button>
+                </div>
+            );
+        }
+
+        // Contrato já assinado (para o cliente consultar)
+        function VerContrato({ c }) {
+            const [ct, setCt] = useState(null);
+            const [aberto, setAberto] = useState(false);
+            const abrir = async () => { setAberto(a => !a); if (!ct) { try { setCt(await chamarCrediario('contrato', { id: c.id })); } catch (e) { alert(e.message); setAberto(false); } } };
+            return (
+                <div className="pt-3">
+                    <button type="button" onClick={abrir} className="text-xs font-semibold text-elora-gold flex items-center gap-1.5"><Icon name="file-text" className="w-3.5 h-3.5" /> {aberto ? 'Esconder o contrato' : 'Ver o contrato assinado'}</button>
+                    {aberto && (ct ? (
+                        <div className="mt-2 space-y-2">
+                            <pre className="whitespace-pre-wrap font-sans text-xs leading-relaxed bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-md p-4 max-h-80 overflow-y-auto">{ct.texto}</pre>
+                            {ct.assinatura && <div className="bg-white rounded-md border border-slate-200 p-2 inline-block"><img src={ct.assinatura} alt="Sua assinatura" className="h-20" /><p className="text-[10px] text-slate-500 px-1">{ct.nome} · assinado em {new Date(ct.aceitoEm).toLocaleString('pt-BR')}</p></div>}
+                        </div>
+                    ) : <Icon name="loader-2" className="w-5 h-5 animate-spin text-elora-gold mt-2" />)}
                 </div>
             );
         }
 
         // ===== MINHA CONTA → MEU CREDIÁRIO =====
-        function MeuCrediario({ darkMode, destacar }) {
+        function MeuCrediario({ darkMode, destacar, email }) {
             const [lista, setLista] = useState(null);
             const [ocupado, setOcupado] = useState('');
-            const [contratos, setContratos] = useState({});
-            const [aceite, setAceite] = useState({});
+            const [novidade, setNovidade] = useState(null);
+            const anteriores = useRef(null);
+            const MSG_STATUS = {
+                'Em análise': ['Entrada recebida', 'Agora conferimos suas fotos e analisamos o crédito.'],
+                'Aprovado': ['Crediário aprovado!', 'Escolha a data da 1ª parcela e assine o contrato.'],
+                'Recusado': ['Resposta do seu crediário', 'Veja abaixo como seguir com a compra.'],
+                'Ativo': ['Contrato assinado', 'Seu perfume já foi para separação.']
+            };
+            const avisarMudanca = async (novaLista) => {
+                const antes = anteriores.current;
+                anteriores.current = Object.fromEntries(novaLista.map(c => [c.id, `${c.status}|${c.identidade.status}`]));
+                if (!antes) return;
+                for (const c of novaLista) {
+                    const era = antes[c.id];
+                    if (!era || era === anteriores.current[c.id]) continue;
+                    const [stAntes] = era.split('|');
+                    let msg = stAntes !== c.status ? MSG_STATUS[c.status] : null;
+                    if (!msg && c.identidade.status === 'reenviar') msg = ['Precisamos de novas fotos', c.identidade.motivo || 'Veja o que corrigir.'];
+                    if (!msg && c.identidade.status === 'aprovada') msg = ['Fotos aprovadas', 'Agora estamos analisando o crédito.'];
+                    if (!msg) continue;
+                    setNovidade({ titulo: msg[0], texto: msg[1], id: c.id });
+                    try {
+                        if (document.hidden && 'Notification' in window && Notification.permission === 'granted' && 'serviceWorker' in navigator) {
+                            const reg = await navigator.serviceWorker.getRegistration('/');
+                            if (reg) reg.showNotification(msg[0], { body: msg[1], icon: '/icone-192.png', tag: `crd-${c.id}`, data: { url: '/?crediario=1' } });
+                        }
+                    } catch (e) {}
+                }
+            };
             const carregar = async () => {
                 try {
                     let pend = null;
@@ -1861,17 +2413,20 @@ const { useState, useEffect, useRef, useContext } = React;
                         try { await chamarCrediario('confirmar-pagamento', pend); } catch (e) { console.error(e); }
                         try { sessionStorage.removeItem('elora_crd_confirmar'); } catch (e) {}
                     }
-                    const d = await chamarCrediario('meus'); setLista(d.crediarios || []);
+                    const d = await chamarCrediario('meus'); setLista(d.crediarios || []); avisarMudanca(d.crediarios || []);
                 }
                 catch (e) { console.error(e); setLista([]); }
             };
             useEffect(() => { carregar(); }, []);
-            const aguardando = (lista || []).some(c => c.status === 'Aguardando entrada') || (lista || []).some(c => c.status === 'Em análise' && c.identidade.status !== 'pendente' && c.identidade.status !== 'reenviar');
+            const aguardando = (lista || []).some(c => c.status === 'Em análise' && c.identidade.status !== 'pendente' && c.identidade.status !== 'reenviar');
             useEffect(() => {
                 if (!aguardando) return;
-                const t = setInterval(carregar, 30000);
-                return () => clearInterval(t);
+                const t = setInterval(() => { if (!document.hidden) carregar(); }, 20000);
+                const volta = () => { if (!document.hidden) carregar(); };
+                document.addEventListener('visibilitychange', volta);
+                return () => { clearInterval(t); document.removeEventListener('visibilitychange', volta); };
             }, [aguardando]);
+            useEffect(() => { if (novidade) { const t = setTimeout(() => setNovidade(null), 12000); return () => clearTimeout(t); } }, [novidade]);
             useEffect(() => {
                 if (destacar && lista && lista.length) { const el = document.getElementById('meu-crediario'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
             }, [destacar, lista]);
@@ -1883,14 +2438,6 @@ const { useState, useEffect, useRef, useContext } = React;
                 setOcupado('');
             };
             const abrirLink = (acao, dados, chave) => fazer(chave, async () => { const d = await chamarCrediario(acao, dados); if (d.url) window.location.href = d.url; });
-            const lerContrato = (id) => fazer('contrato-' + id, async () => { const d = await chamarCrediario('contrato', { id }); setContratos(c => ({ ...c, [id]: d })); });
-            const aceitar = (c) => fazer('aceitar-' + c.id, async () => {
-                const a = aceite[c.id] || {};
-                if (!a.li) throw new Error('Marque que leu e concorda com o contrato.');
-                await chamarCrediario('aceitar-contrato', { id: c.id, nome: a.nome || '', hash: contratos[c.id] && contratos[c.id].hash });
-                alert('Contrato aceito! Seu pedido já foi para separação.');
-                await carregar();
-            });
             const pedirReembolso = (c) => {
                 if (!confirm(`Cancelar o pedido e receber de volta a entrada de ${brl(c.valores.entrada)}?`)) return;
                 fazer('reemb-' + c.id, async () => { await chamarCrediario('alternativa', { id: c.id, opcao: 'reembolso' }); alert('Pedido de devolução registrado. O valor volta pela mesma forma de pagamento em até 7 dias úteis.'); await carregar(); });
@@ -1904,12 +2451,18 @@ const { useState, useEffect, useRef, useContext } = React;
             return (
                 <div id="meu-crediario" className={`${card} mb-8 scroll-mt-28`}>
                     <h3 className="text-lg font-serif mb-6 flex items-center gap-2"><Icon name="calendar-check" className="w-5 h-5 text-elora-gold" /> Meu Crediário</h3>
+                    {novidade && ReactDOM.createPortal(
+                        <div role="status" className="fixed top-4 left-1/2 -translate-x-1/2 z-[150] w-[92%] max-w-md bg-slate-900 text-white rounded-xl shadow-2xl p-4 flex gap-3 items-start animate-fade-in">
+                            <Icon name="bell-ring" className="w-5 h-5 text-elora-gold shrink-0 mt-0.5" />
+                            <div className="flex-1"><p className="text-sm font-semibold">{novidade.titulo}</p><p className="text-xs text-white/70 mt-0.5">{novidade.texto}</p></div>
+                            <button type="button" onClick={() => setNovidade(null)} aria-label="Fechar"><Icon name="x" className="w-4 h-4 text-white/60" /></button>
+                        </div>,
+                        document.body
+                    )}
                     <div className="space-y-6">
                         {lista.map(c => {
                             const et = etapaAtual(c);
                             const proxima = (c.parcelas || []).find(p => p.status !== 'paga');
-                            const ct = contratos[c.id];
-                            const a = aceite[c.id] || {};
                             return (
                                 <div key={c.id} className="border border-slate-200 dark:border-slate-800 rounded-lg p-4 sm:p-5">
                                     <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
@@ -1930,7 +2483,7 @@ const { useState, useEffect, useRef, useContext } = React;
                                     {c.status === 'Aguardando fotos' && ['pendente', 'reenviar'].includes(c.identidade.status) && (
                                         <EnvioIdentidade c={c} onEnviado={carregar} darkMode={darkMode} />
                                     )}
-                                    {c.status === 'Aguardando entrada' && (
+                                    {c.status === 'Aguardando entrada' && (c.entradaPix ? <PixEntrada c={c} onPago={carregar} /> : (
                                         <div className="space-y-3">
                                             <p className="text-sm text-slate-600 dark:text-slate-300"><strong>Fotos recebidas.</strong> Agora pague a entrada de <strong>{brl(c.valores.entrada)}</strong>: assim que o pagamento cair, conferimos suas fotos e analisamos o crédito. Sem pagamento em 24h, o pedido é cancelado.</p>
                                             <div className="flex flex-wrap gap-3">
@@ -1938,7 +2491,7 @@ const { useState, useEffect, useRef, useContext } = React;
                                                 {c.entradaNsu && <button onClick={() => fazer('verif-' + c.id, async () => { const r = await chamarCrediario('confirmar-pagamento', { order_nsu: c.entradaNsu }); if (r.resultado === 'entrada' || r.resultado === 'já processado') await carregar(); else alert('Ainda não recebemos a confirmação do pagamento. Se você acabou de pagar, aguarde 1 ou 2 minutos e tente de novo.'); })} disabled={ocupado === 'verif-' + c.id} className={btn2}>{ocupado === 'verif-' + c.id ? 'Verificando...' : 'Já paguei'}</button>}
                                             </div>
                                         </div>
-                                    )}
+                                    ))}
                                     {c.status === 'Em análise' && ['pendente', 'reenviar'].includes(c.identidade.status) && (
                                         <EnvioIdentidade c={c} onEnviado={carregar} darkMode={darkMode} />
                                     )}
@@ -1948,27 +2501,14 @@ const { useState, useEffect, useRef, useContext } = React;
                                             <p><strong>Entrada e fotos recebidas!</strong> Estamos conferindo suas fotos, em até 10 minutos (seg. a sáb., horário comercial), e depois analisamos o crédito. Esta página atualiza sozinha.</p>
                                         </div>
                                     )}
+                                    {c.status === 'Em análise' && ['enviada', 'aprovada'].includes(c.identidade.status) && <div className="mt-4"><AvisosBotao email={email} /></div>}
                                     {c.status === 'Em análise' && c.identidade.status === 'reprovada' && (
                                         <p className="text-sm text-slate-600 dark:text-slate-300">Não conseguimos confirmar sua identidade pelas fotos. Fale com a gente no <a href={linkWhats(`Olá! Sobre o Crediário ${c.codigo}.`)} target="_blank" rel="noreferrer" className="text-elora-gold font-semibold">WhatsApp</a>.</p>
                                     )}
                                     {c.status === 'Em análise' && c.identidade.status === 'aprovada' && (
-                                        <p className="text-sm text-slate-600 dark:text-slate-300"><strong>Fotos aprovadas.</strong> Estamos analisando o seu crédito, em até 1 dia útil. Você recebe a resposta aqui e no WhatsApp.</p>
+                                        <p className="text-sm text-slate-600 dark:text-slate-300"><strong>Fotos aprovadas.</strong> Estamos analisando o seu crédito, em até 1 dia útil. Você recebe a resposta aqui{email ? ', por e-mail' : ''} e no WhatsApp.</p>
                                     )}
-                                    {c.status === 'Aprovado' && (
-                                        <div className="space-y-4">
-                                            <p className="text-sm text-slate-600 dark:text-slate-300"><strong className="text-emerald-600">Crediário aprovado!</strong> Leia e aceite o contrato para o seu perfume ir para separação.</p>
-                                            {!ct ? (
-                                                <button onClick={() => lerContrato(c.id)} disabled={ocupado === 'contrato-' + c.id} className={btn}>{ocupado === 'contrato-' + c.id ? 'Carregando...' : 'Ler o contrato'}</button>
-                                            ) : (
-                                                <div className="space-y-3">
-                                                    <pre className="whitespace-pre-wrap font-sans text-xs leading-relaxed bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-md p-4 max-h-80 overflow-y-auto">{ct.texto}</pre>
-                                                    <div><label className="block text-[10px] text-slate-400 uppercase tracking-widest mb-1 font-semibold">Digite seu nome completo para assinar</label><input value={a.nome || ''} onChange={e => setAceite({ ...aceite, [c.id]: { ...a, nome: e.target.value } })} className={`w-full ${darkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-slate-50 border-slate-200'} border p-3 text-sm outline-none focus:border-elora-gold rounded-md`} /></div>
-                                                    <label className="flex gap-3 text-xs cursor-pointer"><input type="checkbox" checked={!!a.li} onChange={e => setAceite({ ...aceite, [c.id]: { ...a, li: e.target.checked } })} className="mt-0.5 w-4 h-4 accent-elora-gold shrink-0" /><span>Li o contrato acima e concordo com todas as condições.</span></label>
-                                                    <button onClick={() => aceitar(c)} disabled={ocupado === 'aceitar-' + c.id} className={btn}>{ocupado === 'aceitar-' + c.id ? 'Registrando...' : 'Aceitar e assinar'}</button>
-                                                </div>
-                                            )}
-                                        </div>
-                                    )}
+                                    {c.status === 'Aprovado' && <AssinarContrato c={c} darkMode={darkMode} onAssinado={carregar} />}
                                     {['Ativo', 'Quitado'].includes(c.status) && (
                                         <div className="divide-y divide-slate-100 dark:divide-slate-800">
                                             {c.parcelas.map(p => {
@@ -1988,6 +2528,8 @@ const { useState, useEffect, useRef, useContext } = React;
                                             })}
                                             {c.status === 'Quitado' && <p className="pt-3 text-sm text-emerald-600 font-semibold">Crediário quitado. Obrigado! Na próxima compra a aprovação é mais rápida.</p>}
                                             {c.status === 'Ativo' && <p className="pt-3 text-[11px] text-slate-400">Pague por PIX ou cartão. Atraso: multa de 2% + juros de 1% ao mês. Você pode antecipar parcelas quando quiser.</p>}
+                                            {c.status === 'Ativo' && <div className="pt-3"><AvisosBotao email={email} compacto /></div>}
+                                            {c.contratoAceitoEm && <VerContrato c={c} />}
                                         </div>
                                     )}
                                     {c.status === 'Recusado' && (
@@ -2724,7 +3266,7 @@ const { useState, useEffect, useRef, useContext } = React;
                                                                     ) : <div key={t} className="h-28 rounded-md bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-[10px] text-slate-400 text-center p-2">{r}: apagada ou não enviada</div>)}
                                                                 </div>
                                                                 <div className="text-xs text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/50 rounded-md p-3 space-y-1">
-                                                                    <p><strong>Confira antes de aprovar:</strong></p>
+                                                                    <p><strong>Confira antes de aprovar:</strong>{c.identidade.documento && <> o cliente disse que enviou <strong>{(DOCS_ID[c.identidade.documento] || {}).longo || c.identidade.documento}</strong>.</>}</p>
                                                                     <p>• Na selfie, a pessoa segura o mesmo documento das outras fotos.</p>
                                                                     <p>• O rosto da selfie é o mesmo da foto do documento.</p>
                                                                     <p>• Nome e CPF do documento: <strong>{c.cliente.nome}</strong> · {c.cpf.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, '$1.$2.$3-$4')}.</p>
@@ -2758,7 +3300,7 @@ const { useState, useEffect, useRef, useContext } = React;
                                                     <p className={rot}>3. Decisão</p>
                                                     <div className="flex flex-wrap items-center gap-2">
                                                         <select value={nDecisao} onChange={e => setNDecisao(e.target.value)} className={`${campo} w-auto`}>{Array.from({ length: (cfg.crediario || CREDIARIO_PADRAO).maxParcelas }, (_, i) => i + 1).map(k => <option key={k} value={k}>{k}x de {brl((c.valores.total - c.valores.entrada) / k)}</option>)}</select>
-                                                        <button disabled={ocupado} onClick={async () => { if (!confirm(`Aprovar o crediário de ${c.cliente.nome} em ${nDecisao}x?`)) return; const r = await agir('admin-decidir', { decisao: 'aprovar', nParcelas: nDecisao }); if (r) window.open(wa(c.cliente.telefone, `Boa notícia, ${c.cliente.nome.split(' ')[0]}! Seu Crediário Elora ${c.codigo} foi aprovado. Para o perfume ir para separação, aceite o contrato em Minha Conta: ${site}`), '_blank'); }} className={b1}>Aprovar</button>
+                                                        <button disabled={ocupado} onClick={async () => { if (!confirm(`Aprovar o crediário de ${c.cliente.nome} em ${nDecisao}x?`)) return; const r = await agir('admin-decidir', { decisao: 'aprovar', nParcelas: nDecisao }); if (r) window.open(wa(c.cliente.telefone, `Boa notícia, ${c.cliente.nome.split(' ')[0]}! Seu Crediário Elora ${c.codigo} foi aprovado. Para o perfume ir para separação, escolha a data da 1ª parcela e assine o contrato em Minha Conta: ${site}`), '_blank'); }} className={b1}>Aprovar</button>
                                                         <button disabled={ocupado} onClick={async () => { const motivo = prompt('Motivo interno da recusa (o cliente não vê):', ''); if (motivo === null) return; const r = await agir('admin-decidir', { decisao: 'recusar', motivo }); if (r) window.open(wa(c.cliente.telefone, `Olá, ${c.cliente.nome.split(' ')[0]}. Infelizmente não conseguimos aprovar o Crediário ${c.codigo} desta vez. Em Minha Conta você pode terminar a compra no cartão ou PIX com a entrada abatida, ou pedir a devolução da entrada: ${site}`), '_blank'); }} className={bR}>Recusar</button>
                                                     </div>
                                                 </div>
@@ -2810,7 +3352,12 @@ const { useState, useEffect, useRef, useContext } = React;
                                                         </tbody>
                                                     </table>
                                                 </div>
-                                                {c.contrato && <p className="text-[11px] text-slate-400 mt-3">Contrato aceito em {new Date(c.contrato.aceitoEm).toLocaleString('pt-BR')} · IP {c.contrato.ip || '—'} · código {String(c.contrato.hash || '').slice(0, 16)}…</p>}
+                                                {c.contrato && (
+                                                    <div className="mt-3 flex flex-wrap items-end gap-3">
+                                                        {c.contrato.assinatura && <div className="bg-white rounded-md border border-slate-200 p-1.5"><img src={c.contrato.assinatura} alt="Assinatura" className="h-14" /></div>}
+                                                        <p className="text-[11px] text-slate-400">Contrato assinado em {new Date(c.contrato.aceitoEm).toLocaleString('pt-BR')}{c.contrato.nomeDigitado ? ` por ${c.contrato.nomeDigitado}` : ''} · IP {c.contrato.ip || '—'} · código {String(c.contrato.hash || '').slice(0, 16)}…{c.contrato.primeiroVencimento ? ` · 1ª parcela escolhida: ${dataBR(c.contrato.primeiroVencimento)}` : ''}</p>
+                                                    </div>
+                                                )}
                                             </div>
                                         )}
 

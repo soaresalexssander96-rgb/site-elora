@@ -51,14 +51,21 @@ export function calcularPlano(total, entradaPct, n) {
   return { entrada, restante, valores };
 }
 
-// Vencimentos mensais: o primeiro ~30 dias depois da aprovação, sempre num dia até 28.
-export function gerarVencimentos(n, base = new Date()) {
-  const b = new Date(base.getTime() - 3 * 3600 * 1000); // horário de Brasília
-  const primeiro = new Date(Date.UTC(b.getUTCFullYear(), b.getUTCMonth(), b.getUTCDate() + 30));
-  const dia = Math.min(28, primeiro.getUTCDate());
+// Vencimentos mensais. O cliente escolhe a data da 1ª parcela (até 30 dias); sem escolha, fica em 30 dias.
+// As seguintes caem no mesmo dia dos meses seguintes (ou no último dia, em meses mais curtos).
+export const PRAZO_MAX_PRIMEIRA = 30;
+const isoBR = (dias = 0) => { const b = new Date(Date.now() - 3 * 3600 * 1000); return new Date(Date.UTC(b.getUTCFullYear(), b.getUTCMonth(), b.getUTCDate() + dias)).toISOString().slice(0, 10); };
+export const limitesPrimeiroVencimento = () => ({ min: isoBR(1), max: isoBR(PRAZO_MAX_PRIMEIRA), padrao: isoBR(PRAZO_MAX_PRIMEIRA) });
+export function primeiroVencimentoValido(iso) {
+  const { min, max } = limitesPrimeiroVencimento();
+  return /^\d{4}-\d{2}-\d{2}$/.test(String(iso || '')) && !isNaN(new Date(`${iso}T12:00:00Z`)) && iso >= min && iso <= max;
+}
+export function gerarVencimentos(n, primeiroISO) {
+  const p = primeiroVencimentoValido(primeiroISO) ? primeiroISO : limitesPrimeiroVencimento().padrao;
+  const [a, m, d] = p.split('-').map(Number);
   return Array.from({ length: n }, (_, i) => {
-    const d = new Date(Date.UTC(primeiro.getUTCFullYear(), primeiro.getUTCMonth() + i, dia));
-    return d.toISOString().slice(0, 10);
+    const ultimoDia = new Date(Date.UTC(a, m - 1 + i + 1, 0)).getUTCDate();
+    return new Date(Date.UTC(a, m - 1 + i, Math.min(d, ultimoDia))).toISOString().slice(0, 10);
   });
 }
 
@@ -96,7 +103,7 @@ export function textoContrato(c, cfg) {
     parcelas,
     `Total a prazo: ${brl(c.valores.total)}. Taxa de juros: 0% ao mês e 0% ao ano. Custo efetivo total (CET): 0%.`,
     ``,
-    `3. PAGAMENTO. Cada parcela é paga por PIX ou cartão pelo link disponível em "Minha Conta" no site, até a data de vencimento. O COMPRADOR recebe lembretes pelo WhatsApp.`,
+    `3. PAGAMENTO. A data de vencimento da 1ª parcela foi escolhida pelo COMPRADOR; as demais vencem no mesmo dia dos meses seguintes. Cada parcela é paga pelo botão disponível em "Minha Conta" no site, até a data de vencimento. O COMPRADOR recebe lembretes por e-mail, notificação e WhatsApp.`,
     ``,
     `4. ATRASO. Parcela paga depois do vencimento terá multa de 2% (dois por cento) sobre o valor da parcela e juros de mora de 1% (um por cento) ao mês, proporcionais aos dias de atraso.`,
     ``,
@@ -108,7 +115,7 @@ export function textoContrato(c, cfg) {
     ``,
     `8. DADOS. Os dados do COMPRADOR, inclusive o resultado da consulta de crédito e da confirmação de identidade, são tratados conforme a Política de Privacidade do site, para análise de crédito, prevenção a fraudes e cobrança.`,
     ``,
-    `9. ACEITE ELETRÔNICO. O COMPRADOR declara ter lido este contrato e o aceita eletronicamente em "Minha Conta", ficando registrados data, hora, IP, navegador e o código de integridade (hash) deste texto. O aceite tem a mesma validade de uma assinatura.`,
+    `9. ASSINATURA ELETRÔNICA. O COMPRADOR declara ter lido este contrato e o assina eletronicamente em "Minha Conta", desenhando sua assinatura na tela e digitando seu nome completo, ficando registrados a imagem da assinatura, data, hora, IP, navegador e o código de integridade (hash) deste texto, nos termos da MP 2.200-2/2001 (art. 10, § 2º) e da Lei 14.063/2020. A assinatura eletrônica tem a mesma validade de uma assinatura em papel.`,
     ``,
     `Emitido em ${fmtData(new Date(Date.now() - 3 * 3600 * 1000).toISOString())}.`
   ].join('\n');
@@ -159,13 +166,16 @@ export async function efetivarVenda(pedidoId, pagamento) {
 
 // O que o cliente pode ver do próprio crediário (sem anotações internas da loja)
 export function paraCliente(id, c) {
+  const aguardandoEntrada = c.status === 'Aguardando entrada';
   return {
     id, codigo: c.codigo, status: c.status, criadoEm: c.criadoEm, pedidoNsu: c.pedidoNsu,
-    itens: c.itens, valores: c.valores, parcelas: (c.parcelas || []).map(p => ({ ...p, atualizado: p.status === 'paga' ? null : valorAtualizado(p) })),
-    linkEntrada: c.status === 'Aguardando entrada' ? (c.entrada && c.entrada.link) : null,
-    entradaNsu: c.status === 'Aguardando entrada' ? (c.entrada && c.entrada.order_nsu) : null,
-    identidade: { status: (c.identidade && c.identidade.status) || 'pendente', codigo: c.status === 'Em análise' && c.identidade ? c.identidade.codigo : null, motivo: (c.identidade && c.identidade.motivo) || null },
+    itens: c.itens, valores: c.valores, parcelas: (c.parcelas || []).map(p => ({ n: p.n, valor: p.valor, vencimento: p.vencimento, status: p.status, pagaEm: p.pagaEm, valorPago: p.valorPago, atualizado: p.status === 'paga' || !p.vencimento ? null : valorAtualizado(p) })),
+    linkEntrada: aguardandoEntrada ? (c.entrada && c.entrada.link) : null,
+    entradaNsu: aguardandoEntrada ? (c.entrada && c.entrada.order_nsu) : null,
+    entradaPix: aguardandoEntrada && !!(c.entrada && c.entrada.asaasId),
+    identidade: { status: (c.identidade && c.identidade.status) || 'pendente', motivo: (c.identidade && c.identidade.motivo) || null, documento: (c.identidade && c.identidade.documento) || null },
     contratoAceitoEm: c.contrato && c.contrato.aceitoEm,
+    aprovadoEm: c.aprovadoEm || null,
     recusa: c.recusa ? { escolha: c.recusa.escolha || null, linkRestante: c.recusa.linkRestante || null, reembolsoFeito: !!c.recusa.reembolsoFeito } : null
   };
 }
@@ -220,9 +230,13 @@ export async function registrarPagamentoCrediario(info, { order_nsu, transaction
   });
 
   if (resultado === 'entrada') {
+    const { avisarCliente } = await import('./_avisoCliente.js');
+    await avisarCliente(c, { titulo: 'Entrada recebida', texto: `Recebemos a entrada de ${brl(dadosPag.valorPago)} do crediário ${c.codigo}. Agora conferimos suas fotos e analisamos o crédito. Avisamos você assim que tivermos a resposta.`, tag: `crd-${info.id}` });
     const comFotos = c.identidade && c.identidade.status === 'enviada';
     await notificarTexto(`🧾 *Crediário ${c.codigo} para analisar*\nEntrada paga: ${brl(dadosPag.valorPago)}\nCliente: ${c.cliente.nome}\nWhatsApp: ${c.cliente.telefone}\n\n${comFotos ? '📸 Fotos do documento já enviadas: confira no painel → Crediário (prometemos resposta em até 10 minutos). Depois, consulte o CPF.' : 'Aguardando o cliente enviar as fotos do documento e a selfie.'}`, `Crediário ${c.codigo} para analisar`);
   } else if (resultado === 'parcela') {
+    const { avisarCliente } = await import('./_avisoCliente.js');
+    await avisarCliente(c, { titulo: extra.quitado ? 'Crediário quitado!' : 'Parcela paga', texto: extra.quitado ? `Recebemos a última parcela do crediário ${c.codigo}. Obrigado! Na próxima compra a aprovação é mais rápida.` : `Recebemos o pagamento da ${extra.n}ª parcela (${brl(dadosPag.valorPago)}) do crediário ${c.codigo}. Obrigado!`, tag: `crd-${info.id}` });
     const aviso = extra.negativada ? `\n\n⚠️ Esta parcela estava NEGATIVADA. Dê baixa no Serasa em até 5 dias úteis e marque no painel.` : '';
     await notificarTexto(`✅ *Parcela paga* — crediário ${c.codigo}\n${extra.n}ª parcela: ${brl(dadosPag.valorPago)}\nCliente: ${c.cliente.nome}${extra.quitado ? '\n🎉 Crediário quitado!' : ''}${aviso}`, `Parcela paga ${c.codigo}`);
   } else if (resultado === 'restante') {

@@ -64,6 +64,9 @@ export async function criarCobrancaAsaas({ referencia, valor, descricao, forma =
   return { id: d.id, url: d.invoiceUrl, parcelamento: d.installment || null };
 }
 
+// QR Code do PIX de uma cobrança: { encodedImage (PNG em base64), payload (copia e cola), expirationDate }
+export const pixQrCodeAsaas = (id) => req('GET', `/payments/${encodeURIComponent(id)}/pixQrCode`);
+
 export const buscarPagamentoAsaas = (id) => req('GET', `/payments/${encodeURIComponent(id)}`);
 export async function pagamentosPorReferencia(ref) {
   const d = await req('GET', `/payments?externalReference=${encodeURIComponent(ref)}&limit=20`);
