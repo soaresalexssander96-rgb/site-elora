@@ -28,7 +28,7 @@ const { useState, useEffect, useRef, useContext } = React;
         };
 
         // Configurações da loja (Painel → Configurações). Valores padrão até carregar do banco.
-        const CREDIARIO_PADRAO = { ativo: false, entradaPct: 30, maxParcelas: 3, valorMinimo: 300, vendedor: 'Elora Parfums' };
+        const CREDIARIO_PADRAO = { ativo: false, entradaPct: 30, maxParcelas: 3, valorMinimo: 300, vendedor: 'Elora Parfums', limitePadrao: 300, maxAbertos: 3 };
         const CONFIG_PADRAO = { pixDesconto: 5, parcelas: 10, avisosTopo: [], bannerSegundos: 8, crediario: CREDIARIO_PADRAO };
         const ConfigLoja = React.createContext(CONFIG_PADRAO);
         const avisosPadrao = (cfg) => [
@@ -1154,6 +1154,8 @@ const { useState, useEffect, useRef, useContext } = React;
             useEffect(() => { if (comAsaas && forma === 'agora') setForma('pix'); if (!comAsaas && (forma === 'pix' || forma === 'cartao')) setForma('agora'); }, [comAsaas]);
             const [nParc, setNParc] = useState(cr.maxParcelas);
             const [cred, setCred] = useState({ nascimento: '', renda: '', autoriza: false, aceita: false });
+            const [limiteCred, setLimiteCred] = useState(null);
+            useEffect(() => { if (mostraCrediario && user) chamarCrediario('limite').then(setLimiteCred).catch(() => {}); }, [mostraCrediario, user && user.uid]);
             useEffect(() => { setNParc(n => Math.min(Math.max(1, n), cr.maxParcelas)); }, [cr.maxParcelas]);
 
             const descontoCupom = cupomAtivo ? (Number(cupomAtivo.descontoProdutos) || 0) : 0;
@@ -1161,6 +1163,17 @@ const { useState, useEffect, useRef, useContext } = React;
             const totalComFrete = Math.round((totalProdutos - descontoCupom + freteValor - descontoFrete) * 100) / 100;
             const viaCrediario = forma === 'crediario' && mostraCrediario;
             const abaixoMinimo = totalComFrete < cr.valorMinimo;
+            const limiteTotal = limiteCred ? limiteCred.limite : (cr.limitePadrao ?? 300);
+            const saldoCrediario = Math.round((totalComFrete - simularCrediario(totalComFrete, cr, 1).entrada) * 100) / 100;
+            const semLimite = !!limiteCred && (limiteCred.bloqueado || limiteCred.abertos >= limiteCred.maxAbertos || saldoCrediario > limiteCred.disponivel + 0.009);
+            const crediarioIndisponivel = abaixoMinimo || semLimite;
+            const motivoCrediario = abaixoMinimo ? `Para compras a partir de ${brl(cr.valorMinimo)}`
+                : !limiteCred ? null
+                : limiteCred.bloqueado ? 'Indisponível para o seu CPF no momento'
+                : limiteCred.abertos >= limiteCred.maxAbertos ? `Você já tem ${limiteCred.abertos} crediários em andamento`
+                : saldoCrediario > limiteCred.disponivel + 0.009 ? `Esta compra precisa de ${brl(saldoCrediario)} de limite; você tem ${brl(limiteCred.disponivel)}`
+                : null;
+            useEffect(() => { if (forma === 'crediario' && crediarioIndisponivel) setForma(comAsaas ? 'pix' : 'agora'); }, [crediarioIndisponivel]);
             const totalAPagar = comAsaas && forma === 'pix' ? precoPix(totalComFrete, cfg) : totalComFrete;
 
             // Navegação entre etapas (o botão "voltar" do celular volta uma etapa)
@@ -1295,7 +1308,7 @@ const { useState, useEffect, useRef, useContext } = React;
             };
 
             const avancarPagamento = () => {
-                if (viaCrediario && abaixoMinimo) { setAviso(`O Crediário Elora vale para compras a partir de ${brl(cr.valorMinimo)}.`); return; }
+                if (viaCrediario && crediarioIndisponivel) { setAviso(motivoCrediario || 'O crediário não está disponível para esta compra.'); return; }
                 irEtapa(3);
             };
 
@@ -1559,9 +1572,13 @@ const { useState, useEffect, useRef, useContext } = React;
                                             </label>
                                         )}
                                         {mostraCrediario && (
-                                            <label className={`${opcaoCls(forma === 'crediario')} ${abaixoMinimo ? 'opacity-60 cursor-not-allowed' : ''}`}>
-                                                <input type="radio" name="forma" disabled={abaixoMinimo} checked={forma === 'crediario'} onChange={() => setForma('crediario')} className="mt-1 accent-elora-gold" />
-                                                <span className="flex-1"><span className="block text-sm font-semibold">Crediário Elora</span><span className="block text-xs text-slate-500 mt-0.5">{abaixoMinimo ? `Para compras a partir de ${brl(cr.valorMinimo)}` : `Entrada + até ${cr.maxParcelas}x sem juros`}</span></span>
+                                            <label className={`${opcaoCls(forma === 'crediario')} relative ${crediarioIndisponivel ? 'opacity-60 cursor-not-allowed' : ''} ${!crediarioIndisponivel && forma !== 'crediario' ? 'border-elora-gold/60' : ''}`}>
+                                                <input type="radio" name="forma" disabled={crediarioIndisponivel} checked={forma === 'crediario'} onChange={() => setForma('crediario')} className="mt-1 accent-elora-gold" />
+                                                <span className="flex-1">
+                                                    <span className="flex flex-wrap items-center gap-2"><span className="text-sm font-semibold">Crediário Elora</span><span className="text-[10px] font-bold uppercase tracking-wider bg-emerald-500 text-white px-2 py-0.5 rounded-full">{brl(limiteTotal)} pré-aprovado</span></span>
+                                                    <span className="block text-xs text-slate-500 mt-0.5">{motivoCrediario || `Entrada + até ${cr.maxParcelas}x sem juros, sem cartão de crédito`}</span>
+                                                    {!crediarioIndisponivel && limiteCred && limiteCred.usado > 0 && <span className="block text-[11px] text-emerald-600 dark:text-emerald-400 mt-0.5">Disponível: {brl(limiteCred.disponivel)}</span>}
+                                                </span>
                                                 <Icon name="calendar-check" className="w-6 h-6 text-slate-400 mt-0.5" />
                                             </label>
                                         )}
@@ -1576,7 +1593,7 @@ const { useState, useEffect, useRef, useContext } = React;
                                         </div>
                                     )}
 
-                                    {viaCrediario && !abaixoMinimo && (() => {
+                                    {viaCrediario && !crediarioIndisponivel && (() => {
                                         const sim = simularCrediario(totalComFrete, cr, nParc);
                                         return (
                                             <div className="mt-5 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-lg p-4 animate-fade-in">
@@ -1731,6 +1748,7 @@ const { useState, useEffect, useRef, useContext } = React;
                         </div>
                     </div>
 
+                    <LimiteCredito darkMode={darkMode} />
                     <MeuCrediario darkMode={darkMode} destacar={destacarCrediario} email={user && user.email} />
 
                     <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
@@ -2372,6 +2390,27 @@ const { useState, useEffect, useRef, useContext } = React;
             );
         }
 
+        // ===== MINHA CONTA → LIMITE PRÉ-APROVADO =====
+        function LimiteCredito({ darkMode }) {
+            const cfg = useContext(ConfigLoja);
+            const [l, setL] = useState(null);
+            const visivel = crediarioVisivel(cfg);
+            useEffect(() => { if (visivel) chamarCrediario('limite').then(setL).catch(() => {}); }, [visivel]);
+            if (!visivel || !l || l.bloqueado) return null;
+            const pct = l.limite > 0 ? Math.min(100, Math.round(l.usado / l.limite * 100)) : 0;
+            return (
+                <div className="mb-8 rounded-xl p-6 sm:p-8 shadow-xl bg-gradient-to-br from-[#0A1128] to-[#1b2550] text-white relative overflow-hidden">
+                    <div className="absolute -right-10 -top-10 w-40 h-40 rounded-full bg-elora-gold/10"></div>
+                    <p className="text-[10px] uppercase tracking-[0.3em] text-elora-gold font-bold">Crediário Elora</p>
+                    <p className="text-sm text-white/70 mt-3">Seu limite pré-aprovado</p>
+                    <p className="font-serif text-4xl text-white mt-1">{brl(l.limite)}</p>
+                    <div className="mt-4 h-2 rounded-full bg-white/10 overflow-hidden"><div className="h-full bg-elora-gold rounded-full" style={{ width: `${pct}%` }}></div></div>
+                    <div className="flex justify-between text-xs text-white/70 mt-2"><span>Usado {brl(l.usado)}</span><span className="text-white font-semibold">Disponível {brl(l.disponivel)}</span></div>
+                    <p className="text-[11px] text-white/50 mt-4 leading-relaxed">Compre com entrada + parcelas sem juros, sem cartão de crédito. Até {l.maxAbertos} crediários ao mesmo tempo dentro do limite. Sujeito à confirmação de identidade e análise de crédito em cada compra.</p>
+                </div>
+            );
+        }
+
         // ===== MINHA CONTA → MEU CREDIÁRIO =====
         function MeuCrediario({ darkMode, destacar, email }) {
             const [lista, setLista] = useState(null);
@@ -2794,7 +2833,7 @@ const { useState, useEffect, useRef, useContext } = React;
             const crAtual = cfgAtual.crediario || CREDIARIO_PADRAO;
             const crediarioAtivoAntes = !!crAtual.ativo;
             const [form, setForm] = useState({ pixDesconto: String(cfgAtual.pixDesconto), parcelas: String(cfgAtual.parcelas), avisos: (cfgAtual.avisosTopo || []).join('\n'), bannerSegundos: String(cfgAtual.bannerSegundos || 8),
-                crAtivo: !!crAtual.ativo, crEntrada: String(crAtual.entradaPct), crParcelas: String(crAtual.maxParcelas), crMinimo: String(crAtual.valorMinimo), crVendedor: crAtual.vendedor || '' });
+                crAtivo: !!crAtual.ativo, crEntrada: String(crAtual.entradaPct), crParcelas: String(crAtual.maxParcelas), crMinimo: String(crAtual.valorMinimo), crVendedor: crAtual.vendedor || '', crLimite: String(crAtual.limitePadrao ?? 300), crMaxAbertos: String(crAtual.maxAbertos ?? 3) });
             const [salvando, setSalvando] = useState(false);
             const [salvo, setSalvo] = useState(false);
 
@@ -2812,12 +2851,16 @@ const { useState, useEffect, useRef, useContext } = React;
                 if (isNaN(crEnt) || crEnt < 10 || crEnt > 90) return alert('A entrada do crediário deve ser entre 10% e 90%.');
                 if (isNaN(crPar) || crPar < 1 || crPar > 12) return alert('As parcelas do crediário devem ser entre 1 e 12.');
                 if (isNaN(crMin) || crMin < 0) return alert('Valor mínimo do crediário inválido.');
+                const crLim = Number(String(form.crLimite).replace(',', '.'));
+                const crMaxA = parseInt(form.crMaxAbertos);
+                if (isNaN(crLim) || crLim < 0) return alert('Limite pré-aprovado inválido.');
+                if (isNaN(crMaxA) || crMaxA < 1 || crMaxA > 10) return alert('Crediários ao mesmo tempo: de 1 a 10.');
                 if (form.crAtivo && !crediarioAtivoAntes && !confirm('Ligar o Crediário Elora para TODOS os clientes? Confira antes: CNPJ, contrato revisado por advogado e conta para consulta de CPF.')) return;
                 setSalvando(true);
                 try {
                     const { db, doc, setDoc } = await getFb();
                     await setDoc(doc(db, 'config', 'loja'), {
-                        crediario: { ativo: !!form.crAtivo, entradaPct: crEnt, maxParcelas: crPar, valorMinimo: crMin, vendedor: String(form.crVendedor || '').trim().slice(0, 200) || CREDIARIO_PADRAO.vendedor },
+                        crediario: { ativo: !!form.crAtivo, entradaPct: crEnt, maxParcelas: crPar, valorMinimo: crMin, vendedor: String(form.crVendedor || '').trim().slice(0, 200) || CREDIARIO_PADRAO.vendedor, limitePadrao: crLim, maxAbertos: crMaxA },
                         pixDesconto: pix, parcelas: parc, bannerSegundos: seg,
                         avisosTopo: form.avisos.split('\n').map(s => s.trim()).filter(Boolean).slice(0, 8),
                         atualizadoEm: new Date().toISOString()
@@ -2867,6 +2910,10 @@ const { useState, useEffect, useRef, useContext } = React;
                             <div><label className={rotulo}>Entrada (%)</label><input type="number" min="10" max="90" step="1" value={form.crEntrada} onChange={e => setForm({ ...form, crEntrada: e.target.value })} className={campo} /></div>
                             <div><label className={rotulo}>Máx. de parcelas</label><input type="number" min="1" max="12" value={form.crParcelas} onChange={e => setForm({ ...form, crParcelas: e.target.value })} className={campo} /></div>
                             <div><label className={rotulo}>Compra mínima (R$)</label><input type="number" min="0" step="10" value={form.crMinimo} onChange={e => setForm({ ...form, crMinimo: e.target.value })} className={campo} /></div>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                            <div><label className={rotulo}>Limite pré-aprovado por cliente (R$)</label><input type="number" min="0" step="50" value={form.crLimite} onChange={e => setForm({ ...form, crLimite: e.target.value })} className={campo} /><p className="text-[11px] text-slate-400 mt-1">Vale para o saldo a prazo em aberto (o que o cliente ainda deve). Dá para mudar por cliente na aba Crediário.</p></div>
+                            <div><label className={rotulo}>Crediários ao mesmo tempo</label><input type="number" min="1" max="10" value={form.crMaxAbertos} onChange={e => setForm({ ...form, crMaxAbertos: e.target.value })} className={campo} /></div>
                         </div>
                         <div>
                             <label className={rotulo}>Vendedor no contrato (nome, CPF ou CNPJ e endereço)</label>
@@ -3235,6 +3282,7 @@ const { useState, useEffect, useRef, useContext } = React;
                                         </div>
                                         <div className="text-xs text-slate-500 mt-3 space-y-0.5">
                                             <p>CPF {c.cpf.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, '$1.$2.$3-$4')} · {ch.idade ?? '—'} anos · {c.cliente.email}</p>
+                                            {c.limiteCliente && <p>Limite do cliente <strong>{brl(c.limiteCliente.limite)}</strong> · usado {brl(c.limiteCliente.usado)} · disponível {brl(c.limiteCliente.disponivel)} · {c.limiteCliente.abertos} crediário(s) em andamento <button type="button" disabled={ocupado} onClick={() => { const v = prompt(`Novo limite para ${c.cliente.nome} (R$). Deixe vazio para voltar ao padrão da loja.`, String(c.limiteCliente.limite)); if (v === null) return; agir('admin-limite', { cpf: c.cpf, limite: v.trim() }, 'Limite atualizado.'); }} className="text-elora-gold font-semibold ml-1">Alterar</button></p>}
                                             <p>WhatsApp <a className="text-elora-gold font-semibold" href={wa(c.cliente.telefone, `Olá, ${c.cliente.nome.split(' ')[0]}! Aqui é da Elora Parfums, sobre o seu Crediário ${c.codigo}.`)} target="_blank" rel="noreferrer">{c.cliente.telefone}</a> · Entrega: {end}</p>
                                         </div>
 

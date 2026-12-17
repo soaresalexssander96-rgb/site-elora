@@ -10,7 +10,7 @@ export const brl = (v) => 'R$ ' + (Number(v) || 0).toFixed(2).replace('.', ',').
 const ADMINS = (process.env.ADMIN_UIDS || 'VDHlilV28AZEcyhCHvw76IR4PmQ2').split(',').map(s => s.trim()).filter(Boolean);
 export const ehAdmin = (uid) => ADMINS.includes(uid);
 
-export const PADRAO = { ativo: false, entradaPct: 30, maxParcelas: 3, valorMinimo: 300, vendedor: 'Elora Parfums' };
+export const PADRAO = { ativo: false, entradaPct: 30, maxParcelas: 3, valorMinimo: 300, vendedor: 'Elora Parfums', limitePadrao: 300, maxAbertos: 3 };
 
 export async function lerConfigCrediario() {
   try {
@@ -21,7 +21,9 @@ export async function lerConfigCrediario() {
       entradaPct: Math.min(90, Math.max(10, Number(c.entradaPct ?? PADRAO.entradaPct) || PADRAO.entradaPct)),
       maxParcelas: Math.min(12, Math.max(1, parseInt(c.maxParcelas ?? PADRAO.maxParcelas) || PADRAO.maxParcelas)),
       valorMinimo: Math.max(0, Number(c.valorMinimo ?? PADRAO.valorMinimo) || 0),
-      vendedor: String(c.vendedor || PADRAO.vendedor).slice(0, 200)
+      vendedor: String(c.vendedor || PADRAO.vendedor).slice(0, 200),
+      limitePadrao: Math.max(0, Number(c.limitePadrao ?? PADRAO.limitePadrao) || 0),
+      maxAbertos: Math.min(10, Math.max(1, parseInt(c.maxAbertos ?? PADRAO.maxAbertos) || PADRAO.maxAbertos))
     };
   } catch (e) { return { ...PADRAO }; }
 }
@@ -79,6 +81,24 @@ export function valorAtualizado(parcela) {
   const multa = arred(parcela.valor * 0.02);
   const juros = arred(parcela.valor * 0.01 * atraso / 30);
   return { valor: arred(parcela.valor + multa + juros), multa, juros, atraso };
+}
+
+// ===== LIMITE PRÉ-APROVADO =====
+// O limite é do SALDO A PRAZO em aberto (o que falta pagar), não do valor da compra.
+// Conta: crediários em andamento (o saldo inteiro) e ativos (só as parcelas ainda não pagas).
+export const STATUS_QUE_USAM_LIMITE = ['Aguardando fotos', 'Aguardando entrada', 'Em análise', 'Aprovado', 'Ativo'];
+export function saldoEmAberto(c) {
+  if (c.status === 'Ativo') return arred((c.parcelas || []).filter(p => p.status !== 'paga').reduce((s, p) => s + (Number(p.valor) || 0), 0));
+  if (STATUS_QUE_USAM_LIMITE.includes(c.status)) return arred(Number(c.valores && c.valores.restante) || 0);
+  return 0;
+}
+// docsDoCpf: crediários do CPF (dados). Limite próprio do cliente fica em limites_credito/{cpf} (só o servidor lê).
+export async function calcularLimite(cpf, cfg, docsDoCpf, ignorarId = null) {
+  let limite = cfg.limitePadrao;
+  try { const s = await db.collection('limites_credito').doc(String(cpf)).get(); if (s.exists && s.data().limite != null) limite = Math.max(0, Number(s.data().limite) || 0); } catch (e) {}
+  const abertos = docsDoCpf.filter(x => x.id !== ignorarId && STATUS_QUE_USAM_LIMITE.includes(x.status));
+  const usado = arred(abertos.reduce((s, x) => s + saldoEmAberto(x), 0));
+  return { limite: arred(limite), usado, disponivel: arred(Math.max(0, limite - usado)), abertos: abertos.length, maxAbertos: cfg.maxAbertos };
 }
 
 const fmtData = (iso) => iso ? iso.slice(0, 10).split('-').reverse().join('/') : '';
