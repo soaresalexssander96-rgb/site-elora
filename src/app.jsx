@@ -187,6 +187,10 @@ const { useState, useEffect, useRef, useContext } = React;
         // ===== PREÇOS =====
         const brl = (v) => (Number(v) || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
         const precoAntigoDe = (p) => { const a = Number(p.precoAntigo) || 0, v = Number(p.preco) || 0; return a > v && v > 0 ? a : 0; };
+        // Margem = lucro ÷ preço de venda. Preço para uma margem: custo ÷ (1 − margem).
+        const margemDe = (preco, custo) => { const v = Number(preco) || 0, c = Number(custo); return v > 0 && c >= 0 && String(custo) !== '' ? (v - c) / v * 100 : null; };
+        const precoParaMargem = (custo, margem) => { const c = Number(custo) || 0, m = Number(margem); return c > 0 && m >= 0 && m < 100 ? Math.ceil(c / (1 - m / 100) * 100) / 100 : 0; };
+        const corMargem = (m) => m == null ? 'text-slate-400' : m < 20 ? 'text-red-600' : m < 35 ? 'text-amber-600' : 'text-emerald-600';
         const descontoPct = (p) => { const a = precoAntigoDe(p); return a ? Math.round((1 - (Number(p.preco) || 0) / a) * 100) : 0; };
 
         // Símbolo do Pix (desenho simplificado do losango, na cor do Pix)
@@ -3688,6 +3692,10 @@ const { useState, useEffect, useRef, useContext } = React;
                 imagensExistentes: [] 
             });
             const [imagensArquivos, setImagensArquivos] = useState([]); 
+            const cfgLojaAdm = useContext(ConfigLoja);
+            const [custos, setCustos] = useState({});
+            const [custoForm, setCustoForm] = useState({ custo: '', margem: '40' });
+            useEffect(() => { if (aba !== 'produtos') return; chamarCrediario('admin-custos').then(r => setCustos(r.custos || {})).catch(() => {}); }, [aba]);
             const [previewImgs, setPreviewImgs] = useState([]); 
             const [carregando, setCarregando] = useState(false);
             const [carregandoText, setCarregandoText] = useState('');
@@ -3768,14 +3776,24 @@ const { useState, useEffect, useRef, useContext } = React;
                         tag: 'Oficial'
                     };
 
+                    const salvarCusto = async (id) => {
+                        const antes = custos[id];
+                        if (custoForm.custo === '' && !antes) return;
+                        try {
+                            const r = await chamarCrediario('admin-custo', { id, custo: custoForm.custo, margemAlvo: custoForm.margem });
+                            setCustos(cs => { const n = { ...cs }; if (r.custo == null) delete n[id]; else n[id] = { custo: r.custo, margemAlvo: r.margemAlvo }; return n; });
+                        } catch (e) { alert('O produto foi salvo, mas o custo não: ' + (e.message || 'tente de novo.')); }
+                    };
                     if (window.db && window.collection && window.addDoc && window.updateDoc && window.doc) {
                         if (produtoEditando) {
                             await window.updateDoc(window.doc(window.db, "perfumes", produtoEditando), obj);
                             setProdutos(produtos.map(p => p.id === produtoEditando ? { ...p, ...obj, id: produtoEditando } : p));
+                            await salvarCusto(produtoEditando);
                             alert("Produto atualizado com sucesso!");
                         } else {
                             const docRef = await window.addDoc(window.collection(window.db, "perfumes"), obj);
                             setProdutos([...produtos, { ...obj, id: docRef.id }]);
+                            await salvarCusto(docRef.id);
                             alert("Produto cadastrado com Pirâmide Olfativa!");
                         }
                     }
@@ -3796,8 +3814,11 @@ const { useState, useEffect, useRef, useContext } = React;
                     notasTopo: p.notasTopo || '', notasCoracao: p.notasCoracao || '', notasFundo: p.notasFundo || '',
                     imagensExistentes: p.imagens ? p.imagens.filter(Boolean) : (p.imagem ? [p.imagem] : []) 
                 });
-                setPreviewImgs(p.imagens ? p.imagens.filter(Boolean) : (p.imagem ? [p.imagem] : []));
+ setPreviewImgs(p.imagens ? p.imagens.filter(Boolean) : (p.imagem ? [p.imagem] : []));
                 setImagensArquivos([]); 
+                const cs = custos[p.id];
+                setCustoForm({ custo: cs ? String(cs.custo) : '', margem: cs && cs.margemAlvo != null ? String(cs.margemAlvo) : '40' });
+                window.scrollTo({ top: 0, behavior: 'smooth' });
             };
 
             const cancelarEdicao = () => {
@@ -3805,6 +3826,7 @@ const { useState, useEffect, useRef, useContext } = React;
                 setNovoProduto({ nome: '', marca: '', preco: '', precoAntigo: '', estoque: '', categoria: 'Feminino', familia: 'Floral', notasTopo: '', notasCoracao: '', notasFundo: '', imagensExistentes: [] });
                 setPreviewImgs([]);
                 setImagensArquivos([]);
+                setCustoForm({ custo: '', margem: '40' });
             };
 
             const apagarProduto = async (id) => {
@@ -3883,8 +3905,42 @@ const { useState, useEffect, useRef, useContext } = React;
                                             </select>
                                         </div>
                                     </div>
+                                    <div className="border border-elora-gold/30 bg-elora-gold/5 rounded-lg p-3 space-y-3">
+                                        <p className="text-[10px] text-elora-gold uppercase tracking-widest font-bold flex items-center gap-1"><Icon name="calculator" className="w-3 h-3" /> Custo e margem <span className="normal-case tracking-normal font-normal text-slate-400">· só você vê</span></p>
+                                        <div className="grid grid-cols-2 gap-3">
+                                            <div><label className="block text-[10px] text-slate-400 uppercase tracking-widest mb-1 font-semibold">Valor que paguei (R$)</label><input type="number" step="0.01" min="0" inputMode="decimal" value={custoForm.custo} onChange={(e) => setCustoForm({...custoForm, custo: e.target.value})} className={`w-full ${darkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-slate-50 border-slate-200'} border p-3 text-xs outline-none focus:border-elora-gold rounded-md`} placeholder="Ex: 180,00" /></div>
+                                            <div><label className="block text-[10px] text-slate-400 uppercase tracking-widest mb-1 font-semibold">Margem desejada (%)</label><input type="number" step="1" min="0" max="95" inputMode="decimal" value={custoForm.margem} onChange={(e) => setCustoForm({...custoForm, margem: e.target.value})} className={`w-full ${darkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-slate-50 border-slate-200'} border p-3 text-xs outline-none focus:border-elora-gold rounded-md`} /></div>
+                                        </div>
+                                        <div className="flex gap-1.5">
+                                            {['30', '35', '40', '45', '50'].map(m => <button key={m} type="button" onClick={() => setCustoForm({...custoForm, margem: m})} className={`flex-1 py-1.5 rounded text-[11px] font-bold border ${custoForm.margem === m ? 'bg-elora-gold border-elora-gold text-white' : 'border-slate-300 dark:border-slate-600 text-slate-500'}`}>{m}%</button>)}
+                                        </div>
+                                        {(() => {
+                                            const sug = precoParaMargem(custoForm.custo, custoForm.margem);
+                                            const mAtual = margemDe(novoProduto.preco, custoForm.custo);
+                                            const pix = Number(cfgLojaAdm.pixDesconto) || 0;
+                                            const mPix = margemDe((Number(novoProduto.preco) || 0) * (1 - pix / 100), custoForm.custo);
+                                            if (!(Number(custoForm.custo) > 0)) return <p className="text-[11px] text-slate-400">Coloque quanto pagou no perfume para ver o preço de venda e a margem.</p>;
+                                            return (
+                                                <div className="space-y-2">
+                                                    {sug > 0 && (
+                                                        <div className="flex items-center justify-between gap-2 bg-white dark:bg-slate-800 rounded-md p-2.5 border border-slate-200 dark:border-slate-700">
+                                                            <div><p className="text-[10px] text-slate-400 uppercase tracking-widest font-semibold">Preço de venda para {custoForm.margem}%</p><p className="text-lg font-bold text-slate-800 dark:text-slate-100">{brl(sug)}</p><p className="text-[10px] text-slate-400">lucro de {brl(sug - Number(custoForm.custo))} por unidade</p></div>
+                                                            <button type="button" onClick={() => setNovoProduto({...novoProduto, preco: sug.toFixed(2)})} className="shrink-0 bg-elora-gold text-white text-[10px] font-bold uppercase tracking-widest px-3 py-2 rounded-md">Usar este preço</button>
+                                                        </div>
+                                                    )}
+                                                    {mAtual != null && Number(novoProduto.preco) > 0 && (
+                                                        <div className="text-xs bg-white dark:bg-slate-800 rounded-md p-2.5 border border-slate-200 dark:border-slate-700">
+                                                            <p>Com o preço de <strong>{brl(novoProduto.preco)}</strong>, sua margem está em <strong className={corMargem(mAtual)}>{pctBR(Math.round(mAtual * 10) / 10)}%</strong> (lucro de {brl(Number(novoProduto.preco) - Number(custoForm.custo))}).</p>
+                                                            {pix > 0 && mPix != null && <p className="text-[11px] text-slate-400 mt-1">Vendendo no PIX ({pix}% de desconto): {pctBR(Math.round(mPix * 10) / 10)}%.</p>}
+                                                            {mAtual < 0 && <p className="text-[11px] text-red-600 font-semibold mt-1">Esse preço está abaixo do que você pagou.</p>}
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            );
+                                        })()}
+                                    </div>
                                     <div className="grid grid-cols-2 gap-3">
-                                        <div><label className="block text-[10px] text-slate-400 uppercase tracking-widest mb-1 font-semibold">Preço (R$)</label><input type="number" step="0.01" value={novoProduto.preco} onChange={(e) => setNovoProduto({...novoProduto, preco: e.target.value})} className={`w-full ${darkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-slate-50 border-slate-200'} border p-3 text-xs outline-none focus:border-elora-gold rounded-md`} required /></div>
+                                        <div><label className="block text-[10px] text-slate-400 uppercase tracking-widest mb-1 font-semibold">Preço de venda (R$)</label><input type="number" step="0.01" value={novoProduto.preco} onChange={(e) => setNovoProduto({...novoProduto, preco: e.target.value})} className={`w-full ${darkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-slate-50 border-slate-200'} border p-3 text-xs outline-none focus:border-elora-gold rounded-md`} required /></div>
                                         <div><label className="block text-[10px] text-slate-400 uppercase tracking-widest mb-1 font-semibold">Estoque</label><input type="number" value={novoProduto.estoque} onChange={(e) => setNovoProduto({...novoProduto, estoque: e.target.value})} className={`w-full ${darkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-slate-50 border-slate-200'} border p-3 text-xs outline-none focus:border-elora-gold rounded-md`} required /></div>
                                     </div>
                                     <div>
@@ -3938,7 +3994,7 @@ const { useState, useEffect, useRef, useContext } = React;
                                                     return (
                                                     <tr key={p.id} className="border-b border-slate-100 dark:border-slate-800/50 hover:bg-slate-50 dark:hover:bg-slate-800/30 transition-colors">
                                                         <td className="py-3 flex items-center gap-3"><img src={imgValida} className="w-10 h-10 object-cover rounded" /><div><span className="text-elora-gold text-[9px] uppercase font-bold block tracking-widest">{p.marca} - {p.familia}</span><span className="font-medium text-slate-700 dark:text-slate-200">{p.nome}</span></div></td>
-                                                        <td className="py-3"><div className="font-medium">{precoAntigoDe(p) > 0 && <span className="line-through text-slate-400 text-[10px] mr-1">{brl(p.precoAntigo)}</span>}{brl((Number(p.preco)||0))}{descontoPct(p) > 0 && <span className="ml-1 text-[9px] font-bold text-white bg-red-600 rounded-full px-1.5 py-0.5">{descontoPct(p)}% OFF</span>}</div><div className="text-[10px] mt-0.5">{p.estoque} un. disponíveis</div></td>
+                                                        <td className="py-3"><div className="font-medium">{precoAntigoDe(p) > 0 && <span className="line-through text-slate-400 text-[10px] mr-1">{brl(p.precoAntigo)}</span>}{brl((Number(p.preco)||0))}{descontoPct(p) > 0 && <span className="ml-1 text-[9px] font-bold text-white bg-red-600 rounded-full px-1.5 py-0.5">{descontoPct(p)}% OFF</span>}</div><div className="text-[10px] mt-0.5">{p.estoque} un. disponíveis</div>{custos[p.id] ? (() => { const m = margemDe(p.preco, custos[p.id].custo); return <div className="text-[10px] mt-0.5">custo {brl(custos[p.id].custo)} · margem <strong className={corMargem(m)}>{m == null ? '–' : pctBR(Math.round(m * 10) / 10) + '%'}</strong></div>; })() : <div className="text-[10px] mt-0.5 text-slate-300 dark:text-slate-600">sem custo cadastrado</div>}</td>
                                                         <td className="py-3 text-right space-x-2">
                                                             <button onClick={() => editarProduto(p)} className="p-1.5 text-blue-500 hover:bg-blue-50 dark:hover:bg-blue-900/20 rounded transition-colors"><Icon name="pencil" className="w-4 h-4" /></button>
                                                             <button onClick={() => apagarProduto(p.id)} className="p-1.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 rounded transition-colors"><Icon name="trash-2" className="w-4 h-4" /></button>

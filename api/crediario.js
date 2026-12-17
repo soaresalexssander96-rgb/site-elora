@@ -441,6 +441,28 @@ const ACOES = {
     return { ok: true, limite: arred(v) };
   },
 
+  // Custo de compra dos perfumes: fica só no servidor (o catálogo é público, o custo não).
+  async 'admin-custos'() {
+    const s = await db.collection('custos_produtos').get();
+    const custos = {};
+    s.forEach(d => { custos[d.id] = d.data(); });
+    return { custos };
+  },
+
+  async 'admin-custo'({ body }) {
+    const id = String(body.id || '').trim();
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) throw erro(400, 'Produto inválido.');
+    const ref = db.collection('custos_produtos').doc(id);
+    if (body.custo === '' || body.custo == null) { await ref.delete().catch(() => {}); return { ok: true, custo: null }; }
+    const custo = Number(String(body.custo).replace(',', '.'));
+    if (!(custo >= 0 && custo <= 100000)) throw erro(400, 'Custo inválido.');
+    const margemAlvo = body.margemAlvo === '' || body.margemAlvo == null ? null : Number(String(body.margemAlvo).replace(',', '.'));
+    if (margemAlvo != null && !(margemAlvo >= 0 && margemAlvo < 100)) throw erro(400, 'Margem inválida.');
+    const dado = { custo: arred(custo), margemAlvo, em: agora() };
+    await ref.set(dado);
+    return { ok: true, ...dado };
+  },
+
   async 'admin-fotos'({ body }) {
     const { c } = await carregar(body.id);
     const fotos = {};
