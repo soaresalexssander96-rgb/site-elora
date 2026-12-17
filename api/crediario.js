@@ -12,7 +12,8 @@ import { notificarTexto, notificarVenda } from './_notificar.js';
 import {
   arred, brl, ehAdmin, lerConfigCrediario, cpfValido, idade, calcularPlano, gerarVencimentos,
   valorAtualizado, diasAtraso, textoContrato, hashTexto, nsuEntrada, nsuParcela, nsuRestante,
-  paraCliente, efetivarVenda, lerNsu, registrarPagamentoCrediario, limitesPrimeiroVencimento, primeiroVencimentoValido
+  paraCliente, efetivarVenda, lerNsu, registrarPagamentoCrediario, limitesPrimeiroVencimento, primeiroVencimentoValido,
+  calcularLimite
 } from './_crediario.js';
 
 const RENDAS = ['Até R$ 1.500', 'De R$ 1.500 a R$ 3.000', 'De R$ 3.000 a R$ 6.000', 'Acima de R$ 6.000'];
@@ -45,7 +46,7 @@ async function criarPixEntrada(c) {
   return { asaasId: r.id, link: r.url || null, criadaEm: agora() };
 }
 
-function erro(status, msg) { const e = new Error(msg); e.status = status; e.erro = msg; return e; }
+function erro(status, msg, extra) { const e = new Error(msg); e.status = status; e.erro = msg; if (extra) e.extra = extra; return e; }
 
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', SITE_URL);
@@ -68,7 +69,7 @@ export default async function handler(req, res) {
     return res.status(200).json(r || { ok: true });
   } catch (e) {
     if (!e.status) console.error('crediario', acao, e);
-    return res.status(e.status || 500).json({ erro: e.erro || 'Erro no crediário. Tente novamente.', cupomInvalido: e.cupomInvalido });
+    return res.status(e.status || 500).json({ erro: e.erro || 'Erro no crediário. Tente novamente.', cupomInvalido: e.cupomInvalido, ...(e.extra || {}) });
   }
 }
 
@@ -120,21 +121,34 @@ const ACOES = {
     const cpf = soDigitos(p.cpf || (pedido.cliente && pedido.cliente.cpf));
     if (!cpfValido(cpf)) throw erro(400, 'O CPF do seu cadastro é inválido. Corrija em Minha Conta e tente de novo.');
 
-    // Um crediário em aberto por CPF; recusa recente bloqueia por 90 dias
+    // Recusa recente bloqueia por 90 dias. Pedidos de crediário abandonados (sem fotos) do mesmo cliente são cancelados.
     const doCpf = await db.collection('crediarios').where('cpf', '==', cpf).get();
     let recorrente = 0, teveAtraso = false;
+    const docs = [];
     for (const d of doCpf.docs) {
-      const x = d.data();
+      const x = { id: d.id, ...d.data() };
       if (x.pedidoId === ps.id && ['Aguardando fotos', 'Aguardando entrada'].includes(x.status)) return { id: d.id, proximo: x.status === 'Aguardando fotos' ? 'fotos' : 'entrada' };
-      if (ABERTOS.includes(x.status)) throw erro(409, 'Você já tem um crediário em andamento. Acompanhe em Minha Conta.');
       if (x.recusa && x.recusa.em && Date.now() - new Date(x.recusa.em).getTime() < 90 * 86400000) {
         throw erro(409, 'O crediário não está disponível para este CPF no momento. Você pode pagar no cartão ou no PIX.');
       }
+      if (x.status === 'Aguardando fotos' && x.uid === uid) {
+        await d.ref.update({ status: 'Cancelado', canceladoEm: agora(), motivoCancelamento: 'Substituído por um novo pedido de crediário', historico: [...(x.historico || []), { em: agora(), o: 'Cancelado: cliente começou outro pedido' }] });
+        await db.collection('pedidos').doc(x.pedidoId).update({ status: 'Cancelado', canceladoEm: agora(), motivoCancelamento: 'Crediário substituído' }).catch(() => {});
+        for (const t of TIPOS_FOTO) await db.collection('crediario_fotos').doc(`${d.id}_${t}`).delete().catch(() => {});
+        x.status = 'Cancelado';
+      }
       if (x.status === 'Quitado') { recorrente++; if ((x.parcelas || []).some(pp => pp.pagaComAtraso)) teveAtraso = true; }
+      docs.push(x);
     }
 
     const of = await recalcularPedido(pedidoRef, pedido, uid);
     if (of.valorTotal < cfg.valorMinimo) throw erro(400, `O crediário vale para compras a partir de ${brl(cfg.valorMinimo)}.`);
+
+    // Limite pré-aprovado (saldo a prazo) e número máximo de crediários ao mesmo tempo
+    const lim = await calcularLimite(cpf, cfg, docs);
+    const saldoNovo = arred(of.valorTotal - calcularPlano(of.valorTotal, cfg.entradaPct, n).entrada);
+    if (lim.abertos >= lim.maxAbertos) throw erro(409, `Você já tem ${lim.abertos} crediários em andamento, o máximo permitido. Quite um deles para abrir outro.`);
+    if (saldoNovo > lim.disponivel + 0.009) throw erro(409, `Esta compra precisa de ${brl(saldoNovo)} de limite e você tem ${brl(lim.disponivel)} disponível (limite de ${brl(lim.limite)}). Diminua o valor, escolha outro produto ou pague no cartão ou PIX.`, { limite: lim });
 
     const plano = calcularPlano(of.valorTotal, cfg.entradaPct, n);
     const cliente = { ...of.cliente, nome: p.nome || of.cliente.nome, email: p.email || of.cliente.email, telefone: p.telefone || of.cliente.telefone, cpf };
@@ -302,6 +316,18 @@ const ACOES = {
     return { ok: true };
   },
 
+  // Limite pré-aprovado do cliente logado
+  async limite({ uid }) {
+    const cfg = await lerConfigCrediario();
+    const perfil = await db.collection('usuarios').doc(uid).get();
+    const cpf = soDigitos(perfil.exists ? perfil.data().cpf : '');
+    if (!cpfValido(cpf)) return { limite: cfg.limitePadrao, usado: 0, disponivel: cfg.limitePadrao, abertos: 0, maxAbertos: cfg.maxAbertos, semCpf: true };
+    const s = await db.collection('crediarios').where('cpf', '==', cpf).get();
+    const docs = s.docs.map(d => ({ id: d.id, ...d.data() }));
+    const bloqueado = docs.some(x => x.recusa && x.recusa.em && Date.now() - new Date(x.recusa.em).getTime() < 90 * 86400000);
+    return { ...(await calcularLimite(cpf, cfg, docs)), bloqueado };
+  },
+
   // QR Code e copia e cola do PIX da entrada
   async 'pix-entrada'({ uid, body }) {
     const { ref, c } = await carregarDoCliente(body.id, uid);
@@ -359,6 +385,18 @@ const ACOES = {
     return { ok: true, resultado };
   },
 
+  // Muda o limite de um cliente (vazio = volta para o limite padrão da loja)
+  async 'admin-limite'({ body }) {
+    const cpf = soDigitos(body.cpf);
+    if (!cpfValido(cpf)) throw erro(400, 'CPF inválido.');
+    const ref = db.collection('limites_credito').doc(cpf);
+    if (body.limite === '' || body.limite == null) { await ref.delete().catch(() => {}); return { ok: true, limite: null }; }
+    const v = Number(String(body.limite).replace(',', '.'));
+    if (!(v >= 0 && v <= 100000)) throw erro(400, 'Limite inválido.');
+    await ref.set({ limite: arred(v), em: agora() });
+    return { ok: true, limite: arred(v) };
+  },
+
   async 'admin-fotos'({ body }) {
     const { c } = await carregar(body.id);
     const fotos = {};
@@ -389,7 +427,12 @@ const ACOES = {
         }
       };
     }).sort((a, b) => String(b.criadoEm).localeCompare(String(a.criadoEm)));
-    return { crediarios: lista.slice(0, 400) };
+    const cfg = await lerConfigCrediario();
+    const porCpf = {};
+    for (const x of s.docs) { const d = { id: x.id, ...x.data() }; (porCpf[d.cpf] = porCpf[d.cpf] || []).push(d); }
+    const limites = {};
+    for (const cpf of Object.keys(porCpf)) limites[cpf] = await calcularLimite(cpf, cfg, porCpf[cpf]);
+    return { crediarios: lista.slice(0, 400).map(c => ({ ...c, limiteCliente: limites[c.cpf] || null })) };
   },
 
   async 'admin-atualizar'({ body }) {
