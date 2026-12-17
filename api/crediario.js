@@ -147,11 +147,12 @@ const ACOES = {
 
     // Limite pré-aprovado (saldo a prazo) e número máximo de crediários ao mesmo tempo
     const lim = await calcularLimite(cpf, cfg, docs);
-    const saldoNovo = arred(of.valorTotal - calcularPlano(of.valorTotal, cfg.entradaPct, n).entrada);
+    const planoPrevio = calcularPlano(of.valorTotal, cfg.entradaPct, n, cfg.acrescimoPct);
+    const saldoNovo = planoPrevio.restante;
     if (lim.abertos >= lim.maxAbertos) throw erro(409, `Você já tem ${lim.abertos} compras no EloraCred em andamento, o máximo permitido. Quite uma delas para abrir outra.`);
     if (saldoNovo > lim.disponivel + 0.009) throw erro(409, `Esta compra precisa de ${brl(saldoNovo)} de limite e você tem ${brl(lim.disponivel)} disponível (limite de ${brl(lim.limite)}). Diminua o valor, escolha outro produto ou pague no cartão ou PIX.`, { limite: lim });
 
-    const plano = calcularPlano(of.valorTotal, cfg.entradaPct, n);
+    const plano = calcularPlano(of.valorTotal, cfg.entradaPct, n, cfg.acrescimoPct);
     const cliente = { ...of.cliente, nome: p.nome || of.cliente.nome, email: p.email || of.cliente.email, telefone: p.telefone || of.cliente.telefone, cpf };
     const ref = db.collection('crediarios').doc();
     const codigo = 'CR' + Date.now().toString(36).toUpperCase().slice(-6);
@@ -164,7 +165,7 @@ const ACOES = {
       cliente, itens: of.itens,
       cadastro: { nascimento: nasc, renda: body.renda },
       consentimentos: { consultaCredito: true, condicoes: true, em: agora() },
-      valores: { total: of.valorTotal, frete: arred(of.valorFrete - of.descontoFrete), descontos: arred(of.descontoCupom + of.descontoFrete), entrada: plano.entrada, restante: plano.restante, nParcelas: n, entradaPct: cfg.entradaPct },
+      valores: { total: plano.total, totalAVista: plano.totalAVista, acrescimoPct: cfg.acrescimoPct, acrescimo: plano.acrescimo, frete: arred(of.valorFrete - of.descontoFrete), descontos: arred(of.descontoCupom + of.descontoFrete), entrada: plano.entrada, restante: plano.restante, nParcelas: n, entradaPct: cfg.entradaPct },
       parcelas: plano.valores.map((v, i) => ({ n: i + 1, valor: v, vencimento: null, status: 'aberta' })),
       entrada: { order_nsu, link: null, pago: false },
       identidade: { status: 'pendente', codigo: novoCodigo(), tentativas: 0 },
@@ -243,7 +244,8 @@ const ACOES = {
     if (c.status !== 'Recusado') throw erro(409, 'Opção indisponível para este crediário.');
     if (body.opcao === 'restante') {
       const order_nsu = nsuRestante(ref.id);
-      const valor = arred(c.valores.total - c.valores.entrada);
+      // Restante no preço À VISTA (sem o acréscimo do prazo), com a entrada abatida
+      const valor = arred((c.valores.totalAVista ?? c.valores.total) - c.valores.entrada);
       const url = await criarLinkPagamento({ order_nsu, cliente: c.cliente, itens: [{ descricao: `Elora: restante do pedido ${c.pedidoNsu} (entrada já abatida)`, valor }] });
       await ref.update({ 'recusa.escolha': 'restante', 'recusa.linkRestante': url, 'recusa.nsuRestante': order_nsu, historico: [...(c.historico || []), { em: agora(), o: 'Cliente escolheu pagar o restante' }] });
       return { url };
