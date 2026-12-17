@@ -187,9 +187,37 @@ const { useState, useEffect, useRef, useContext } = React;
         // ===== PREÇOS =====
         const brl = (v) => (Number(v) || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
         const precoAntigoDe = (p) => { const a = Number(p.precoAntigo) || 0, v = Number(p.preco) || 0; return a > v && v > 0 ? a : 0; };
+        // ===== LISTA DE PERFUMES CONHECIDOS (preenche o cadastro) =====
+        // [nome, marca, público, família, topo, coração, fundo, outros nomes para a busca]
+        // É uma sugestão: confira as notas antes de salvar. Para acrescentar, siga o mesmo formato.
+        const BASE_PERFUMES = [
+            ['Asad', 'Lattafa', 'Masculino', 'Especiado', 'Pimenta-preta, Abacaxi, Tabaco', 'Café, Patchouli, Íris', 'Baunilha, Âmbar, Madeira seca, Benjoim, Ládano'],
+            ['Khamrah', 'Lattafa', 'Masculino', 'Oriental', 'Canela, Noz-moscada, Bergamota', 'Tâmaras, Praliné, Tuberosa', 'Baunilha, Fava tonka, Benjoim, Mirra, Madeira de âmbar'],
+            ['Khamrah Qahwa', 'Lattafa', 'Masculino', 'Oriental', 'Canela, Cardamomo, Gengibre', 'Praliné, Frutas cristalizadas, Flores brancas', 'Baunilha, Fava tonka, Benjoim, Café arábica, Almíscar', 'kahwa qahwah'],
+            ['Yara', 'Lattafa', 'Feminino', 'Adocicado', 'Orquídea, Heliotrópio, Tangerina', 'Acorde gourmand, Frutas tropicais', 'Baunilha, Almíscar, Sândalo'],
+            ['Yara Tous', 'Lattafa', 'Feminino', 'Adocicado', 'Manga, Coco, Maracujá', 'Jasmim, Flor de laranjeira, Heliotrópio', 'Baunilha, Almíscar, Cashmeran'],
+            ["Bade'e Al Oud Oud for Glory", 'Lattafa', 'Masculino', 'Amadeirado', 'Açafrão, Noz-moscada, Lavanda', 'Oud, Patchouli', 'Oud, Patchouli, Almíscar', 'badee bade oud for glory'],
+            ['Fakhar Black', 'Lattafa', 'Masculino', 'Fresco', 'Maçã, Gengibre, Bergamota', 'Lavanda, Sálvia, Gerânio, Zimbro', 'Fava tonka, Madeira de âmbar, Cedro, Vetiver', 'fakar fakhar for men'],
+            ['Eclaire', 'Lattafa', 'Feminino', 'Adocicado', 'Caramelo, Leite, Açúcar', 'Mel, Flores brancas', 'Baunilha, Praliné, Almíscar', 'eclair'],
+            ['Club de Nuit Intense Man', 'Armaf', 'Masculino', 'Amadeirado', 'Limão, Abacaxi, Bergamota, Groselha preta, Maçã', 'Bétula, Jasmim, Rosa', 'Almíscar, Âmbar cinzento, Patchouli, Baunilha', 'cdnim intense'],
+            ['Club de Nuit Woman', 'Armaf', 'Feminino', 'Floral', 'Laranja, Toranja, Bergamota, Pêssego', 'Rosa, Gerânio, Lichia, Jasmim', 'Vetiver, Patchouli, Almíscar, Baunilha', 'feminino'],
+            ['Club de Nuit Untold', 'Armaf', 'Masculino', 'Oriental', 'Açafrão, Jasmim', 'Âmbar cinzento, Madeira de âmbar', 'Resina de abeto, Cedro'],
+            ['Club de Nuit Sillage', 'Armaf', 'Masculino', 'Fresco', 'Bergamota, Limão, Groselha preta', 'Chá verde, Gengibre', 'Almíscar, Âmbar cinzento, Sândalo'],
+            ['Club de Nuit Iconic', 'Armaf', 'Masculino', 'Amadeirado', 'Toranja, Limão, Hortelã, Pimenta-rosa', 'Gengibre, Noz-moscada, Jasmim', 'Incenso, Vetiver, Cedro, Sândalo'],
+            ['9PM', 'Afnan', 'Masculino', 'Adocicado', 'Maçã, Canela, Lavanda, Bergamota', 'Flor de laranjeira, Lírio-do-vale', 'Baunilha, Fava tonka, Âmbar, Patchouli', '9 pm nine'],
+            ['Hawas for Him', 'Rasasi', 'Masculino', 'Fresco', 'Maçã, Bergamota, Limão, Canela', 'Ameixa, Flor de laranjeira, Cardamomo, Notas aquáticas', 'Âmbar cinzento, Almíscar, Madeira flutuante, Patchouli', 'hawas'],
+            ['Amber Oud Gold Edition', 'Al Haramain', 'Masculino', 'Adocicado', 'Bergamota, Notas verdes', 'Melão, Abacaxi', 'Âmbar, Almíscar, Baunilha, Notas amadeiradas', 'amber oud gold']
+        ];
+        const semAcento = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+        const buscarPerfumesBase = (texto) => {
+            const q = semAcento(texto); if (q.length < 2) return [];
+            const palavras = q.split(' ');
+            return BASE_PERFUMES.filter(p => { const alvo = semAcento(`${p[0]} ${p[1]} ${p[7] || ''}`); return palavras.every(w => alvo.includes(w)); }).slice(0, 6);
+        };
+
         // Margem = lucro ÷ preço de venda. Preço para uma margem: custo ÷ (1 − margem).
         const margemDe = (preco, custo) => { const v = Number(preco) || 0, c = Number(custo); return v > 0 && c >= 0 && String(custo) !== '' ? (v - c) / v * 100 : null; };
-        const precoParaMargem = (custo, margem) => { const c = Number(custo) || 0, m = Number(margem); return c > 0 && m >= 0 && m < 100 ? Math.ceil(c / (1 - m / 100) * 100) / 100 : 0; };
+        const precoParaMargem = (custo, margem) => { const c = Number(custo) || 0, m = Number(margem); return c > 0 && m > 0 && m < 100 ? Math.ceil(c / (1 - m / 100) * 100) / 100 : 0; };
         const corMargem = (m) => m == null ? 'text-slate-400' : m < 20 ? 'text-red-600' : m < 35 ? 'text-amber-600' : 'text-emerald-600';
         const descontoPct = (p) => { const a = precoAntigoDe(p); return a ? Math.round((1 - (Number(p.preco) || 0) / a) * 100) : 0; };
 
@@ -3695,6 +3723,11 @@ const { useState, useEffect, useRef, useContext } = React;
             const cfgLojaAdm = useContext(ConfigLoja);
             const [custos, setCustos] = useState({});
             const [custoForm, setCustoForm] = useState({ custo: '', margem: '40' });
+            const [sugestoesNome, setSugestoesNome] = useState([]);
+            const usarPerfumeBase = (p) => {
+                setNovoProduto(np => ({ ...np, nome: p[0], marca: p[1], categoria: p[2], familia: p[3], notasTopo: p[4], notasCoracao: p[5], notasFundo: p[6] }));
+                setSugestoesNome([]);
+            };
             useEffect(() => { if (aba !== 'produtos') return; chamarCrediario('admin-custos').then(r => setCustos(r.custos || {})).catch(() => {}); }, [aba]);
             const [previewImgs, setPreviewImgs] = useState([]); 
             const [carregando, setCarregando] = useState(false);
@@ -3895,7 +3928,18 @@ const { useState, useEffect, useRef, useContext } = React;
                             <div className={`${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-100'} border p-6 sm:p-8 h-fit rounded-xl shadow-xl`}>
                                 <h3 className="text-lg font-serif mb-6 flex items-center gap-2"><Icon name={produtoEditando ? "edit-3" : "plus-circle"} className="w-5 h-5 text-elora-gold" />{produtoEditando ? "Editar Fragrância" : "Nova Fragrância"}</h3>
                                 <form onSubmit={handleSubmitProduto} className="space-y-4">
-                                    <div><label className="block text-[10px] text-slate-400 uppercase tracking-widest mb-1 font-semibold">Nome</label><input value={novoProduto.nome} onChange={(e) => setNovoProduto({...novoProduto, nome: e.target.value})} className={`w-full ${darkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-slate-50 border-slate-200'} border p-3 text-xs outline-none focus:border-elora-gold rounded-md`} required /></div>
+                                    <div className="relative"><label className="block text-[10px] text-slate-400 uppercase tracking-widest mb-1 font-semibold">Nome</label><input value={novoProduto.nome} autoComplete="off" onChange={(e) => { setNovoProduto({...novoProduto, nome: e.target.value}); setSugestoesNome(buscarPerfumesBase(e.target.value)); }} onBlur={() => setTimeout(() => setSugestoesNome([]), 200)} className={`w-full ${darkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-slate-50 border-slate-200'} border p-3 text-xs outline-none focus:border-elora-gold rounded-md`} placeholder="Digite o nome para ver sugestões" required />
+                                        {sugestoesNome.length > 0 && (
+                                            <div className={`absolute z-20 left-0 right-0 mt-1 rounded-md border shadow-xl overflow-hidden ${darkMode ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'}`}>
+                                                <p className="px-3 pt-2 pb-1 text-[10px] text-slate-400">Toque para preencher marca, público, família e notas:</p>
+                                                {sugestoesNome.map(p => (
+                                                    <button key={p[0] + p[1]} type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => usarPerfumeBase(p)} className="w-full text-left px-3 py-2.5 text-xs hover:bg-elora-gold/10 border-t border-slate-100 dark:border-slate-700 flex items-center justify-between gap-2">
+                                                        <span><strong className="text-slate-800 dark:text-slate-100">{p[0]}</strong> <span className="text-slate-400">· {p[1]}</span></span>
+                                                        <span className="text-[10px] text-elora-gold font-bold uppercase tracking-widest shrink-0">Usar</span>
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        )}</div>
                                     <div className="grid grid-cols-2 gap-3">
                                         <div><label className="block text-[10px] text-slate-400 uppercase tracking-widest mb-1 font-semibold">Marca</label><input value={novoProduto.marca} onChange={(e) => setNovoProduto({...novoProduto, marca: e.target.value})} className={`w-full ${darkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-slate-50 border-slate-200'} border p-3 text-xs outline-none focus:border-elora-gold rounded-md`} required /></div>
                                         <div>
