@@ -1,5 +1,5 @@
 // Cálculo de frete — usado pela cotação no checkout (/api/frete) e conferido de novo em /api/checkout.
-// Com MELHORENVIO_TOKEN configurado na Vercel, usa preços reais (Correios, Jadlog etc.).
+// Com MELHORENVIO_TOKEN configurado na Vercel, usa preços reais dos Correios.
 // Sem o token (ou se o Melhor Envio falhar), usa a tabela fixa por estado.
 import { db } from './_firebaseAdmin.js';
 
@@ -60,6 +60,8 @@ export async function cotarFrete(cepDestino, itens) {
       if (r.ok && Array.isArray(lista)) {
         const opcoes = lista
           .filter(s => !s.error && (s.custom_price || s.price))
+          // Só Correios (PAC, SEDEX, Mini Envios); transportadoras ficam de fora
+          .filter(s => /correios/i.test((s.company && s.company.name) || ''))
           .map(s => {
             const dias = s.custom_delivery_time || s.delivery_time;
             return {
