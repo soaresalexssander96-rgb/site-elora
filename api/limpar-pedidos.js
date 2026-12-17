@@ -49,9 +49,9 @@ export default async function handler(req, res) {
         else if (faltam >= 0 && faltam <= 2) lembretes.push(`🟡 ${c.codigo} · ${c.cliente.nome} · ${p.n}ª parcela vence em ${data}`);
         // Lembretes para o cliente: 3 dias antes, no dia, e com 1, 5 e 15 dias de atraso
         let aviso = null;
-        if (faltam === 3) aviso = { titulo: 'Sua parcela vence em 3 dias', texto: `A ${p.n}ª parcela do crediário ${c.codigo} (${valor}) vence em ${data}. Pague pelo site em poucos segundos.` };
-        else if (faltam === 0 && dias === 0) aviso = { titulo: 'Sua parcela vence hoje', texto: `A ${p.n}ª parcela do crediário ${c.codigo} (${valor}) vence hoje, ${data}. Pague pelo site para não gerar multa.` };
-        else if ([1, 5, 15].includes(dias)) aviso = { titulo: 'Parcela em atraso', texto: `A ${p.n}ª parcela do crediário ${c.codigo} venceu em ${data} e está com ${dias} dia(s) de atraso. Regularize pelo site para evitar a inclusão nos cadastros de proteção ao crédito.` };
+        if (faltam === 3) aviso = { titulo: 'Sua parcela vence em 3 dias', texto: `A ${p.n}ª parcela do EloraCred ${c.codigo} (${valor}) vence em ${data}. Pague pelo site em poucos segundos.` };
+        else if (faltam === 0 && dias === 0) aviso = { titulo: 'Sua parcela vence hoje', texto: `A ${p.n}ª parcela do EloraCred ${c.codigo} (${valor}) vence hoje, ${data}. Pague pelo site para não gerar multa.` };
+        else if ([1, 5, 15].includes(dias)) aviso = { titulo: 'Parcela em atraso', texto: `A ${p.n}ª parcela do EloraCred ${c.codigo} venceu em ${data} e está com ${dias} dia(s) de atraso. Regularize pelo site para evitar a inclusão nos cadastros de proteção ao crédito.` };
         if (aviso) await avisarCliente(c, { ...aviso, botao: 'Pagar parcela', tag: `parc-${d.id}-${p.n}` });
         break; // só a próxima parcela em aberto
       }

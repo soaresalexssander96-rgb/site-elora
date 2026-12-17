@@ -39,7 +39,7 @@ const { useState, useEffect, useRef, useContext } = React;
         ].filter(Boolean);
         const precoPix = (v, cfg) => (Number(v) || 0) * (1 - (Number(cfg.pixDesconto) || 0) / 100);
 
-        // ===== CREDIÁRIO ELORA (venda a prazo da própria loja) =====
+        // ===== ELORACRED (venda a prazo da própria loja) =====
         // Fica escondido do público até ser ligado no Painel → Configurações.
         // Para testar antes disso, abra o site com ?crediario=teste (fica gravado neste navegador).
         const crediarioEmTeste = () => { try { return localStorage.getItem('elora_crediario_teste') === '1'; } catch (e) { return false; } };
@@ -192,7 +192,7 @@ const { useState, useEffect, useRef, useContext } = React;
                         return (
                             <span className="flex items-start gap-1.5 text-sm text-slate-500 dark:text-slate-400">
                                 <Icon name="calendar-check" className="w-5 h-5 text-slate-400" />
-                                <span>ou <strong className="text-slate-700 dark:text-slate-200">{brl(s.entrada)}</strong> de entrada + {cr.maxParcelas}x de <strong className="text-slate-700 dark:text-slate-200">{brl(s.parcela)}</strong> no Crediário Elora</span>
+                                <span>ou <strong className="text-slate-700 dark:text-slate-200">{brl(s.entrada)}</strong> de entrada + {cr.maxParcelas}x de <strong className="text-slate-700 dark:text-slate-200">{brl(s.parcela)}</strong> no EloraCred</span>
                             </span>
                         );
                     })()}
@@ -404,8 +404,8 @@ const { useState, useEffect, useRef, useContext } = React;
                                 <li><strong>ViaCEP</strong>: consulta do endereço pelo CEP.</li>
                             </ul>
                         </Secao>
-                        {mostraCred && <Secao titulo="Crediário Elora (compra a prazo)">
-                            <p>Se você escolher o Crediário Elora, também tratamos sua <strong>data de nascimento e faixa de renda</strong>, consultamos seu CPF em <strong>birôs de crédito</strong> (como Serasa e SPC) com a sua autorização e confirmamos sua identidade pelas <strong>fotos do seu documento e uma selfie</strong> que você envia, para analisar o crédito e evitar fraudes em seu nome (LGPD, art. 7º, X, e art. 11, II, "g"). As fotos ficam em área restrita, vistas só pela equipe da loja, e são <strong>apagadas 90 dias depois da análise</strong>. Da consulta de crédito guardamos só o resultado (aprovado ou não, score e se havia restrições), nunca o relatório completo. Em caso de parcela vencida e não paga, o débito pode ser informado a cadastros de proteção ao crédito, sempre com aviso prévio.</p>
+                        {mostraCred && <Secao titulo="EloraCred (compra a prazo)">
+                            <p>Se você escolher o EloraCred, também tratamos sua <strong>data de nascimento e faixa de renda</strong>, consultamos seu CPF em <strong>birôs de crédito</strong> (como Serasa e SPC) com a sua autorização e confirmamos sua identidade pelas <strong>fotos do seu documento e uma selfie</strong> que você envia, para analisar o crédito e evitar fraudes em seu nome (LGPD, art. 7º, X, e art. 11, II, "g"). As fotos ficam em área restrita, vistas só pela equipe da loja, e são <strong>apagadas 90 dias depois da análise</strong>. Da consulta de crédito guardamos só o resultado (aprovado ou não, score e se havia restrições), nunca o relatório completo. Em caso de parcela vencida e não paga, o débito pode ser informado a cadastros de proteção ao crédito, sempre com aviso prévio.</p>
                         </Secao>}
                         <Secao titulo="Cookies e armazenamento local">
                             <p>Usamos apenas o armazenamento <strong>essencial</strong> do navegador, para manter você conectado e lembrar sua sacola, seus favoritos e sua preferência de tema claro/escuro.</p>
@@ -441,7 +441,7 @@ const { useState, useEffect, useRef, useContext } = React;
                             <p>O frete e o prazo estimado são mostrados no checkout, a partir do seu CEP. O prazo começa a contar depois da confirmação do pagamento. Quando o pedido é enviado, o código de rastreio aparece em <em>Minha Conta</em>.</p>
                             <p>Confira o endereço antes de pagar. Se o pedido voltar por endereço incorreto ou ausência repetida, combinamos o reenvio com você.</p>
                         </Secao>
-                        {mostraCred && <Secao titulo="Crediário Elora">
+                        {mostraCred && <Secao titulo="EloraCred">
                             <p>Em compras a partir do valor mínimo informado no checkout, você pode pagar uma entrada e o restante em parcelas mensais sem juros, sujeito a confirmação de identidade e análise de crédito. A aprovação não é garantida; se não for aprovado, você escolhe terminar a compra no cartão ou PIX com a entrada abatida, ou receber a entrada de volta. As condições completas (vencimentos, multa de 2% e juros de 1% ao mês em caso de atraso, quitação antecipada sem custo) ficam no contrato aceito em "Minha Conta".</p>
                         </Secao>}
                         <Secao titulo="Cupons e promoções">
@@ -1144,7 +1144,7 @@ const { useState, useEffect, useRef, useContext } = React;
 
             const totalProdutos = totalCarrinho(cart);
 
-            // Crediário Elora
+            // EloraCred
             const cr = cfg.crediario || CREDIARIO_PADRAO;
             const mostraCrediario = crediarioVisivel(cfg);
             const [forma, setForma] = useState('agora');
@@ -1170,7 +1170,7 @@ const { useState, useEffect, useRef, useContext } = React;
             const motivoCrediario = abaixoMinimo ? `Para compras a partir de ${brl(cr.valorMinimo)}`
                 : !limiteCred ? null
                 : limiteCred.bloqueado ? 'Indisponível para o seu CPF no momento'
-                : limiteCred.abertos >= limiteCred.maxAbertos ? `Você já tem ${limiteCred.abertos} crediários em andamento`
+                : limiteCred.abertos >= limiteCred.maxAbertos ? `Você já tem ${limiteCred.abertos} pedidos no EloraCred em andamento`
                 : saldoCrediario > limiteCred.disponivel + 0.009 ? `Esta compra precisa de ${brl(saldoCrediario)} de limite; você tem ${brl(limiteCred.disponivel)}`
                 : null;
             useEffect(() => { if (forma === 'crediario' && crediarioIndisponivel) setForma(comAsaas ? 'pix' : 'agora'); }, [crediarioIndisponivel]);
@@ -1307,8 +1307,15 @@ const { useState, useEffect, useRef, useContext } = React;
                 irEtapa(2);
             };
 
+            const avancarDados = () => {
+                if (!cred.nascimento) { setAviso('Informe sua data de nascimento.'); return; }
+                if (!cred.renda) { setAviso('Informe sua faixa de renda.'); return; }
+                if (!cred.autoriza || !cred.aceita) { setAviso('Para usar o EloraCred, marque as duas caixas: a autorização da consulta e o aceite das condições.'); return; }
+                irEtapa(4);
+            };
+
             const avancarPagamento = () => {
-                if (viaCrediario && crediarioIndisponivel) { setAviso(motivoCrediario || 'O crediário não está disponível para esta compra.'); return; }
+                if (viaCrediario && crediarioIndisponivel) { setAviso(motivoCrediario || 'O EloraCred não está disponível para esta compra.'); return; }
                 irEtapa(3);
             };
 
@@ -1316,10 +1323,10 @@ const { useState, useEffect, useRef, useContext } = React;
                 if (!freteId) { reiniciarFrete(); setAviso('Escolha o frete antes de continuar.'); return; }
 
                 if (viaCrediario) {
-                    if (abaixoMinimo) { setAviso(`O Crediário Elora vale para compras a partir de ${brl(cr.valorMinimo)}.`); return; }
+                    if (abaixoMinimo) { setAviso(`O EloraCred vale para compras a partir de ${brl(cr.valorMinimo)}.`); return; }
                     if (!cred.nascimento) { setAviso('Informe sua data de nascimento.'); return; }
                     if (!cred.renda) { setAviso('Informe sua faixa de renda.'); return; }
-                    if (!cred.autoriza || !cred.aceita) { setAviso('Para usar o crediário, marque as duas caixas: a autorização da consulta e o aceite das condições.'); return; }
+                    if (!cred.autoriza || !cred.aceita) { setAviso('Para usar o EloraCred, marque as duas caixas: a autorização da consulta e o aceite das condições.'); return; }
                 }
                 setAviso('');
 
@@ -1355,7 +1362,7 @@ const { useState, useEffect, useRef, useContext } = React;
                             autorizaConsulta: cred.autoriza, aceitaCondicoes: cred.aceita, teste: crediarioEmTeste()
                         });
                         if (d.id) { if (irParaCrediario) { irParaCrediario(); return; } window.location.href = '/?crediario=1&novo=1'; return; }
-                        setAviso('Não foi possível iniciar o crediário. Tente novamente.');
+                        setAviso('Não foi possível iniciar o EloraCred. Tente novamente.');
                     } catch (e) {
                         setAviso(e.message);
                         if (e.status === 409 && /frete/i.test(e.message)) reiniciarFrete();
@@ -1397,6 +1404,7 @@ const { useState, useEffect, useRef, useContext } = React;
                 if (loading) return;
                 if (etapa === 1) return avancarEntrega();
                 if (etapa === 2) return avancarPagamento();
+                if (ehDados) return avancarDados();
                 processarPedido();
             };
 
@@ -1405,8 +1413,13 @@ const { useState, useEffect, useRef, useContext } = React;
             const campo = `w-full ${darkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-slate-50 border-slate-200'} border p-3 text-base sm:text-sm outline-none focus:border-elora-gold rounded-md`;
             const rotulo = 'block text-[10px] text-slate-400 uppercase tracking-widest mb-1 font-semibold';
             const opcaoCls = (ativa) => `flex items-start gap-3 p-4 border rounded-lg cursor-pointer transition-colors ${ativa ? 'border-elora-gold bg-elora-gold/5' : 'border-slate-200 dark:border-slate-700'}`;
-            const ETAPAS = ['Entrega', 'Pagamento', viaCrediario ? 'Seus dados' : 'Confirmar'];
-            const nomeForma = viaCrediario ? 'Crediário Elora' : forma === 'pix' ? 'PIX' : forma === 'cartao' ? (parcCartao > 1 ? `Cartão em ${parcCartao}x de ${brl(totalComFrete / parcCartao)}` : 'Cartão de crédito à vista') : 'PIX ou cartão (InfinitePay)';
+            const ETAPAS = viaCrediario ? ['Entrega', 'Pagamento', 'Seus dados', 'Revisão'] : ['Entrega', 'Pagamento', 'Revisão'];
+            const ehDados = viaCrediario && etapa === 3;
+            const ehRevisao = etapa === ETAPAS.length;
+            const simCred = simularCrediario(totalComFrete, cr, nParc);
+            const freteEscolhido = freteOpcoes.find(o => o.id === freteId);
+            const descontoPix = comAsaas && forma === 'pix' ? Math.round((totalComFrete - totalAPagar) * 100) / 100 : 0;
+            const nomeForma = viaCrediario ? 'EloraCred' : forma === 'pix' ? 'PIX' : forma === 'cartao' ? (parcCartao > 1 ? `Cartão em ${parcCartao}x de ${brl(totalComFrete / parcCartao)}` : 'Cartão de crédito à vista') : 'PIX ou cartão (InfinitePay)';
             const enderecoTexto = `${endereco.rua}, ${endereco.numero}${endereco.complemento ? ' - ' + endereco.complemento : ''} · ${endereco.bairro}, ${endereco.cidade}/${endereco.uf} · CEP ${endereco.cep}`;
             const mostraEndereco = freteOpcoes.length > 0 || !!endereco.rua;
 
@@ -1468,7 +1481,8 @@ const { useState, useEffect, useRef, useContext } = React;
             const textoBotao = loading ? null
                 : etapa === 1 ? 'Continuar para o pagamento'
                 : etapa === 2 ? (viaCrediario ? 'Continuar' : 'Revisar pedido')
-                : viaCrediario ? 'Continuar: enviar fotos do documento'
+                : ehDados ? 'Revisar pedido'
+                : viaCrediario ? 'Confirmar e enviar as fotos'
                 : comAsaas ? (forma === 'pix' ? `Pagar ${brl(totalAPagar)} no PIX` : `Pagar ${brl(totalComFrete)} no cartão`)
                 : 'Pagar via InfinitePay';
 
@@ -1575,7 +1589,7 @@ const { useState, useEffect, useRef, useContext } = React;
                                             <label className={`${opcaoCls(forma === 'crediario')} relative ${crediarioIndisponivel ? 'opacity-60 cursor-not-allowed' : ''} ${!crediarioIndisponivel && forma !== 'crediario' ? 'border-elora-gold/60' : ''}`}>
                                                 <input type="radio" name="forma" disabled={crediarioIndisponivel} checked={forma === 'crediario'} onChange={() => setForma('crediario')} className="mt-1 accent-elora-gold" />
                                                 <span className="flex-1">
-                                                    <span className="flex flex-wrap items-center gap-2"><span className="text-sm font-semibold">Crediário Elora</span><span className="text-[10px] font-bold uppercase tracking-wider bg-emerald-500 text-white px-2 py-0.5 rounded-full">{brl(limiteTotal)} pré-aprovado</span></span>
+                                                    <span className="flex flex-wrap items-center gap-2"><span className="text-sm font-semibold">EloraCred</span><span className="text-[10px] font-bold uppercase tracking-wider bg-emerald-500 text-white px-2 py-0.5 rounded-full">{brl(limiteTotal)} pré-aprovado</span></span>
                                                     <span className="block text-xs text-slate-500 mt-0.5">{motivoCrediario || `Entrada + até ${cr.maxParcelas}x sem juros, sem cartão de crédito`}</span>
                                                     {!crediarioIndisponivel && limiteCred && limiteCred.usado > 0 && <span className="block text-[11px] text-emerald-600 dark:text-emerald-400 mt-0.5">Disponível: {brl(limiteCred.disponivel)}</span>}
                                                 </span>
@@ -1618,35 +1632,67 @@ const { useState, useEffect, useRef, useContext } = React;
                                 </div>
                             )}
 
-                            {etapa === 3 && !viaCrediario && (
-                                <div className={`${caixa} animate-fade-in`}>
-                                    <h3 className="text-xl font-serif mb-5 flex items-center gap-3"><Icon name="clipboard-check" className="text-elora-gold w-5 h-5" /> Confira e pague</h3>
-                                    <div className="divide-y divide-slate-100 dark:divide-slate-800 text-sm">
-                                        <div className="flex items-start justify-between gap-4 pb-4">
-                                            <div><p className={rotulo}>Entrega</p><p>{enderecoTexto}</p><p className="text-xs text-slate-500 mt-1">{freteTipo}{descontoFrete > 0 ? ' · frete grátis' : ` · ${brl(freteValor)}`}</p></div>
-                                            <button type="button" onClick={() => voltarPara(1)} className="text-xs font-semibold text-elora-gold shrink-0">Alterar</button>
+                            {ehRevisao && (
+                                <div className="space-y-4 animate-fade-in">
+                                    <div className="lg:hidden">{caixaCupom}</div>
+
+                                    <div className={caixa}>
+                                        <h3 className="text-xl font-serif mb-4 flex items-center gap-3"><Icon name="clipboard-check" className="text-elora-gold w-5 h-5" /> Revisão do pedido</h3>
+                                        <div className="space-y-2 text-sm">
+                                            <div className="flex justify-between"><span>Produtos ({totalItens(cart)})</span><span>{brl(totalProdutos)}</span></div>
+                                            <div className="flex justify-between"><span>Frete</span><span className={descontoFrete > 0 ? 'line-through text-slate-400' : ''}>{brl(freteValor)}</span></div>
+                                            {cupomAtivo && descontoCupom > 0 && <div className="flex justify-between text-emerald-600"><span>Cupom {cupomAtivo.codigo}</span><span>- {brl(descontoCupom)}</span></div>}
+                                            {descontoFrete > 0 && <div className="flex justify-between text-emerald-600"><span>Frete grátis ({cupomAtivo.codigo})</span><span>- {brl(descontoFrete)}</span></div>}
+                                            {descontoPix > 0 && <div className="flex justify-between text-emerald-600"><span>Desconto no PIX ({cfg.pixDesconto}%)</span><span>- {brl(descontoPix)}</span></div>}
                                         </div>
-                                        <div className="flex items-start justify-between gap-4 py-4">
-                                            <div><p className={rotulo}>Pagamento</p><p>{nomeForma}</p></div>
-                                            <button type="button" onClick={() => voltarPara(2)} className="text-xs font-semibold text-elora-gold shrink-0">Alterar</button>
-                                        </div>
-                                        <div className="pt-4">
-                                            <p className={`${rotulo} mb-3`}>Itens</p>
-                                            {listaItens}
+                                        <div className="flex justify-between items-baseline mt-4 pt-4 border-t border-slate-200 dark:border-slate-800">
+                                            <span className="font-semibold">Total</span>
+                                            <span className="text-right"><strong className="font-serif text-2xl text-elora-gold block">{brl(totalAPagar)}</strong><span className="text-xs text-slate-500">{viaCrediario ? `entrada de ${brl(simCred.entrada)} hoje + ${nParc}x de ${brl(simCred.parcela)} sem juros` : forma === 'pix' ? 'no PIX' : forma === 'cartao' ? (parcCartao > 1 ? `em ${parcCartao}x de ${brl(totalComFrete / parcCartao)} sem juros` : 'no cartão, à vista') : ''}</span></span>
                                         </div>
                                     </div>
-                                    <div className="mt-6 bg-slate-50 dark:bg-slate-800/50 rounded-lg p-4 flex justify-between items-baseline">
-                                        <span className="text-sm text-slate-500">Total a pagar</span>
-                                        <strong className="font-serif text-2xl text-elora-gold">{brl(totalAPagar)}</strong>
+
+                                    <div className={caixa}>
+                                        <div className="flex items-center justify-between mb-3"><p className="font-semibold">Endereço de entrega</p><button type="button" onClick={() => voltarPara(1)} className="text-sm font-semibold text-elora-gold">Alterar</button></div>
+                                        <div className="flex gap-3 items-start border-2 border-amber-300 bg-amber-50 dark:bg-amber-900/20 dark:border-amber-700 rounded-lg p-3 mb-3">
+                                            <Icon name="triangle-alert" className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
+                                            <p className="text-sm">Antes de continuar, <strong>revise se o endereço de entrega está correto.</strong></p>
+                                        </div>
+                                        <p className="text-sm font-semibold">{endereco.rua}, {endereco.numero}{endereco.complemento ? ` - ${endereco.complemento}` : ''}</p>
+                                        <p className="text-sm text-slate-600 dark:text-slate-300 uppercase">{endereco.bairro} - {endereco.cidade}/{endereco.uf}</p>
+                                        <p className="text-sm text-slate-600 dark:text-slate-300">CEP: {endereco.cep}</p>
                                     </div>
-                                    {comAsaas && forma === 'pix' && totalAPagar < totalComFrete && <p className="text-[11px] text-emerald-600 dark:text-emerald-400 text-right mt-1">já com {cfg.pixDesconto}% de desconto no PIX</p>}
-                                    <p className="text-[11px] text-slate-400 mt-3 flex items-center gap-1.5"><Icon name="shield-check" className="w-3.5 h-3.5" /> Você será levado para a página segura de pagamento.</p>
+
+                                    <div className={caixa}>
+                                        <p className="font-semibold mb-3">Forma de entrega</p>
+                                        <div className="mb-4">{listaItens}</div>
+                                        <div className="flex items-center justify-between border border-elora-gold bg-elora-gold/5 rounded-lg p-3">
+                                            <div className="flex items-center gap-3"><Icon name="truck" className="w-5 h-5 text-elora-gold" /><div><p className="text-sm font-semibold">{freteTipo}</p>{freteEscolhido && freteEscolhido.prazo && <p className="text-xs text-slate-500">Chega em {freteEscolhido.prazo} após a confirmação do pagamento</p>}</div></div>
+                                            <span className="text-sm font-semibold">{descontoFrete > 0 ? 'Grátis' : brl(freteValor)}</span>
+                                        </div>
+                                    </div>
+
+                                    <div className={caixa}>
+                                        <div className="flex items-center justify-between mb-2"><p className="font-semibold">Pagamento</p><button type="button" onClick={() => voltarPara(2)} className="text-sm font-semibold text-elora-gold">Alterar</button></div>
+                                        <p className="text-sm">{nomeForma}</p>
+                                        {viaCrediario && (
+                                            <div className="mt-3 text-sm bg-slate-50 dark:bg-slate-800/50 rounded-lg p-3 space-y-1.5">
+                                                <div className="flex justify-between"><span className="text-slate-500">Entrada hoje no PIX</span><strong>{brl(simCred.entrada)}</strong></div>
+                                                <div className="flex justify-between"><span className="text-slate-500">Restante</span><strong>{nParc}x de {brl(simCred.parcela)}{simCred.ultima !== simCred.parcela ? ` (última ${brl(simCred.ultima)})` : ''}</strong></div>
+                                                <div className="flex justify-between"><span className="text-slate-500">1ª parcela</span><span>você escolhe a data, até 30 dias</span></div>
+                                                <p className="text-[11px] text-slate-400 pt-1">Juros 0% · CET 0%. Depois de confirmar: fotos do documento → entrada no PIX → análise → contrato.</p>
+                                            </div>
+                                        )}
+                                        {viaCrediario && (
+                                            <div className="flex items-center justify-between mt-3 text-sm"><span className="text-slate-500">Nascimento {dataBR(cred.nascimento)} · renda {cred.renda}</span><button type="button" onClick={() => voltarPara(3)} className="text-sm font-semibold text-elora-gold">Alterar</button></div>
+                                        )}
+                                    </div>
+                                    {!viaCrediario && <p className="text-[11px] text-slate-400 flex items-center gap-1.5"><Icon name="shield-check" className="w-3.5 h-3.5" /> Você será levado para a página segura de pagamento.</p>}
                                 </div>
                             )}
 
-                            {etapa === 3 && viaCrediario && (
+                            {ehDados && (
                                 <div className={`${caixa} animate-fade-in space-y-5`}>
-                                    <h3 className="text-xl font-serif flex items-center gap-3"><Icon name="user" className="text-elora-gold w-5 h-5" /> Seus dados para o crediário</h3>
+                                    <h3 className="text-xl font-serif flex items-center gap-3"><Icon name="user" className="text-elora-gold w-5 h-5" /> Seus dados para o EloraCred</h3>
                                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                         <div><label className={rotulo}>Data de nascimento *</label><input type="date" value={cred.nascimento} onChange={e => setCred({ ...cred, nascimento: e.target.value })} className={campo} /></div>
                                         <div><label className={rotulo}>Renda mensal *</label>
@@ -1658,7 +1704,7 @@ const { useState, useEffect, useRef, useContext } = React;
                                         <p>Use seus próprios dados: o CPF e o endereço precisam ser seus. Se não for aprovado, você termina no cartão ou no PIX com a entrada abatida, ou recebe a entrada de volta.</p>
                                     </div>
                                     <label className="flex gap-3 text-xs leading-relaxed cursor-pointer"><input type="checkbox" checked={cred.autoriza} onChange={e => setCred({ ...cred, autoriza: e.target.checked })} className="mt-0.5 w-5 h-5 accent-elora-gold shrink-0" /><span>Autorizo a Elora Parfums a consultar meu CPF em birôs de crédito (como Serasa e SPC) e a confirmar minha identidade para analisar este pedido.</span></label>
-                                    <label className="flex gap-3 text-xs leading-relaxed cursor-pointer"><input type="checkbox" checked={cred.aceita} onChange={e => setCred({ ...cred, aceita: e.target.checked })} className="mt-0.5 w-5 h-5 accent-elora-gold shrink-0" /><span>Li e aceito as condições do Crediário Elora (multa de 2% e juros de 1% ao mês só em caso de atraso; débito vencido pode ser incluído em cadastros de proteção ao crédito após aviso) e a <a href="#privacidade" target="_blank" rel="noreferrer" className="text-elora-gold font-semibold hover:underline">Política de Privacidade</a>.</span></label>
+                                    <label className="flex gap-3 text-xs leading-relaxed cursor-pointer"><input type="checkbox" checked={cred.aceita} onChange={e => setCred({ ...cred, aceita: e.target.checked })} className="mt-0.5 w-5 h-5 accent-elora-gold shrink-0" /><span>Li e aceito as condições do EloraCred (multa de 2% e juros de 1% ao mês só em caso de atraso; débito vencido pode ser incluído em cadastros de proteção ao crédito após aviso) e a <a href="#privacidade" target="_blank" rel="noreferrer" className="text-elora-gold font-semibold hover:underline">Política de Privacidade</a>.</span></label>
                                 </div>
                             )}
 
@@ -2413,12 +2459,12 @@ const { useState, useEffect, useRef, useContext } = React;
             return (
                 <div className="mb-8 rounded-xl p-6 sm:p-8 shadow-xl bg-gradient-to-br from-[#0A1128] to-[#1b2550] text-white relative overflow-hidden">
                     <div className="absolute -right-10 -top-10 w-40 h-40 rounded-full bg-elora-gold/10"></div>
-                    <p className="text-[10px] uppercase tracking-[0.3em] text-elora-gold font-bold">Crediário Elora</p>
+                    <p className="text-[10px] uppercase tracking-[0.3em] text-elora-gold font-bold">EloraCred</p>
                     <p className="text-sm text-white/70 mt-3">Seu limite pré-aprovado</p>
                     <p className="font-serif text-4xl text-white mt-1">{brl(l.limite)}</p>
                     <div className="mt-4 h-2 rounded-full bg-white/10 overflow-hidden"><div className="h-full bg-elora-gold rounded-full" style={{ width: `${pct}%` }}></div></div>
                     <div className="flex justify-between text-xs text-white/70 mt-2"><span>Usado {brl(l.usado)}</span><span className="text-white font-semibold">Disponível {brl(l.disponivel)}</span></div>
-                    <p className="text-[11px] text-white/50 mt-4 leading-relaxed">Compre com entrada + parcelas sem juros, sem cartão de crédito. Até {l.maxAbertos} crediários ao mesmo tempo dentro do limite. Sujeito à confirmação de identidade e análise de crédito em cada compra.</p>
+                    <p className="text-[11px] text-white/50 mt-4 leading-relaxed">Compre com entrada + parcelas sem juros, sem cartão de crédito. Até {l.maxAbertos} compras ao mesmo tempo dentro do limite. Sujeito à confirmação de identidade e análise de crédito em cada compra.</p>
                 </div>
             );
         }
@@ -2433,7 +2479,7 @@ const { useState, useEffect, useRef, useContext } = React;
             const MSG_STATUS = {
                 'Em análise': ['Entrada recebida', 'Agora conferimos suas fotos e analisamos o crédito.'],
                 'Aprovado': ['Crediário aprovado!', 'Escolha a data da 1ª parcela e assine o contrato.'],
-                'Recusado': ['Resposta do seu crediário', 'Veja abaixo como seguir com a compra.'],
+                'Recusado': ['Resposta do seu EloraCred', 'Veja abaixo como seguir com a compra.'],
                 'Ativo': ['Contrato assinado', 'Seu perfume já foi para separação.']
             };
             const avisarMudanca = async (novaLista) => {
@@ -2502,7 +2548,7 @@ const { useState, useEffect, useRef, useContext } = React;
 
             return (
                 <div id="meu-crediario" className={`${card} mb-8 scroll-mt-28`}>
-                    <h3 className="text-lg font-serif mb-6 flex items-center gap-2"><Icon name="calendar-check" className="w-5 h-5 text-elora-gold" /> Meu Crediário</h3>
+                    <h3 className="text-lg font-serif mb-6 flex items-center gap-2"><Icon name="calendar-check" className="w-5 h-5 text-elora-gold" /> Meu EloraCred</h3>
                     {novidade && ReactDOM.createPortal(
                         <div role="status" className="fixed top-4 left-1/2 -translate-x-1/2 z-[150] w-[92%] max-w-md bg-slate-900 text-white rounded-xl shadow-2xl p-4 flex gap-3 items-start animate-fade-in">
                             <Icon name="bell-ring" className="w-5 h-5 text-elora-gold shrink-0 mt-0.5" />
@@ -2518,7 +2564,7 @@ const { useState, useEffect, useRef, useContext } = React;
                             return (
                                 <div key={c.id} className="border border-slate-200 dark:border-slate-800 rounded-lg p-4 sm:p-5">
                                     <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-                                        <div><p className="text-xs font-bold tracking-wider">Crediário {c.codigo}</p><p className="text-[10px] text-slate-400">Pedido {c.pedidoNsu} · {brl(c.valores.total)} · entrada {brl(c.valores.entrada)} + {c.valores.nParcelas}x</p></div>
+                                        <div><p className="text-xs font-bold tracking-wider">EloraCred {c.codigo}</p><p className="text-[10px] text-slate-400">Pedido {c.pedidoNsu} · {brl(c.valores.total)} · entrada {brl(c.valores.entrada)} + {c.valores.nParcelas}x</p></div>
                                         <span className={`text-[10px] font-bold uppercase tracking-widest px-2.5 py-1 rounded-full ${STATUS_CRED_CORES[c.status] || ''}`}>{c.status}</span>
                                     </div>
                                     {et >= 0 && (
@@ -2589,7 +2635,7 @@ const { useState, useEffect, useRef, useContext } = React;
                                     )}
                                     {c.status === 'Recusado' && (
                                         <div className="space-y-3">
-                                            <p className="text-sm text-slate-600 dark:text-slate-300">Não conseguimos aprovar o crediário desta vez. Sua entrada de <strong>{brl(c.valores.entrada)}</strong> está guardada. Como prefere seguir?</p>
+                                            <p className="text-sm text-slate-600 dark:text-slate-300">Não conseguimos aprovar o EloraCred desta vez. Sua entrada de <strong>{brl(c.valores.entrada)}</strong> está guardada. Como prefere seguir?</p>
                                             {c.recusa && c.recusa.escolha === 'reembolso' ? (
                                                 <p className="text-sm text-amber-700 dark:text-amber-400">Devolução da entrada solicitada. O valor volta pela mesma forma de pagamento em até 7 dias úteis.</p>
                                             ) : (
@@ -2871,7 +2917,7 @@ const { useState, useEffect, useRef, useContext } = React;
                 const crMaxA = parseInt(form.crMaxAbertos);
                 if (isNaN(crLim) || crLim < 0) return alert('Limite pré-aprovado inválido.');
                 if (isNaN(crMaxA) || crMaxA < 1 || crMaxA > 10) return alert('Crediários ao mesmo tempo: de 1 a 10.');
-                if (form.crAtivo && !crediarioAtivoAntes && !confirm('Ligar o Crediário Elora para TODOS os clientes? Confira antes: CNPJ, contrato revisado por advogado e conta para consulta de CPF.')) return;
+                if (form.crAtivo && !crediarioAtivoAntes && !confirm('Ligar o EloraCred para TODOS os clientes? Confira antes: CNPJ, contrato revisado por advogado e conta para consulta de CPF.')) return;
                 setSalvando(true);
                 try {
                     const { db, doc, setDoc } = await getFb();
@@ -2917,7 +2963,7 @@ const { useState, useEffect, useRef, useContext } = React;
                         <p className="text-[10px] text-slate-400 mt-1">Deixe em branco para usar as frases padrão (mostradas acima em cinza). Use para Black Friday, Natal, cupons do momento etc. Máximo 8 frases.</p>
                     </div>
                     <div className="border-t border-slate-200 dark:border-slate-800 pt-6 space-y-4">
-                        <h3 className="text-lg font-serif flex items-center gap-2"><Icon name="calendar-check" className="w-5 h-5 text-elora-gold" /> Crediário Elora</h3>
+                        <h3 className="text-lg font-serif flex items-center gap-2"><Icon name="calendar-check" className="w-5 h-5 text-elora-gold" /> EloraCred</h3>
                         <label className={`flex items-start gap-3 p-4 rounded-md border cursor-pointer ${form.crAtivo ? 'border-emerald-400 bg-emerald-50 dark:bg-emerald-900/20' : 'border-slate-200 dark:border-slate-700'}`}>
                             <input type="checkbox" checked={form.crAtivo} onChange={e => setForm({ ...form, crAtivo: e.target.checked })} className="mt-0.5 w-4 h-4 accent-elora-gold" />
                             <span className="text-sm"><strong>{form.crAtivo ? 'Ligado para todos os clientes' : 'Desligado para o público'}</strong><span className="block text-xs text-slate-500 mt-1">Desligado, só aparece em navegadores com o modo de teste (abra o site com <code>?crediario=teste</code>; para sair, <code>?crediario=sair</code>).</span></span>
@@ -3344,7 +3390,7 @@ const { useState, useEffect, useRef, useContext } = React;
                                                             <input value={idObs} onChange={e => setIdObs(e.target.value)} className={campo} placeholder="Observação ou o que o cliente deve corrigir" />
                                                             <div className="flex flex-wrap gap-2">
                                                                 <button disabled={ocupado || !fotos[c.id]} onClick={() => agir('admin-atualizar', { identidade: { status: 'aprovada', obs: idObs } })} className={b1}>Aprovar identidade</button>
-                                                                <button disabled={ocupado} onClick={() => { if (!idObs.trim()) return alert('Escreva no campo acima o que o cliente deve corrigir (ex.: documento cortado na selfie).'); agir('admin-atualizar', { identidade: { status: 'reenviar', obs: idObs.trim() } }).then(r => { if (r) window.open(wa(c.cliente.telefone, `Olá, ${c.cliente.nome.split(' ')[0]}! Precisamos de novas fotos para o seu Crediário Elora ${c.codigo}: ${idObs.trim()}. É só enviar de novo em Minha Conta: ${site}`), '_blank'); }); }} className={b2}>Pedir novas fotos</button>
+                                                                <button disabled={ocupado} onClick={() => { if (!idObs.trim()) return alert('Escreva no campo acima o que o cliente deve corrigir (ex.: documento cortado na selfie).'); agir('admin-atualizar', { identidade: { status: 'reenviar', obs: idObs.trim() } }).then(r => { if (r) window.open(wa(c.cliente.telefone, `Olá, ${c.cliente.nome.split(' ')[0]}! Precisamos de novas fotos para o seu EloraCred ${c.codigo}: ${idObs.trim()}. É só enviar de novo em Minha Conta: ${site}`), '_blank'); }); }} className={b2}>Pedir novas fotos</button>
                                                                 <button disabled={ocupado} onClick={() => { if (confirm('Reprovar a identidade? Use quando houver sinal de fraude.')) agir('admin-atualizar', { identidade: { status: 'reprovada', obs: idObs } }); }} className={bR}>Reprovar</button>
                                                             </div>
                                                         </div>
@@ -3364,7 +3410,7 @@ const { useState, useEffect, useRef, useContext } = React;
                                                     <p className={rot}>3. Decisão</p>
                                                     <div className="flex flex-wrap items-center gap-2">
                                                         <select value={nDecisao} onChange={e => setNDecisao(e.target.value)} className={`${campo} w-auto`}>{Array.from({ length: (cfg.crediario || CREDIARIO_PADRAO).maxParcelas }, (_, i) => i + 1).map(k => <option key={k} value={k}>{k}x de {brl((c.valores.total - c.valores.entrada) / k)}</option>)}</select>
-                                                        <button disabled={ocupado} onClick={async () => { if (!confirm(`Aprovar o crediário de ${c.cliente.nome} em ${nDecisao}x?`)) return; const r = await agir('admin-decidir', { decisao: 'aprovar', nParcelas: nDecisao }); if (r) window.open(wa(c.cliente.telefone, `Boa notícia, ${c.cliente.nome.split(' ')[0]}! Seu Crediário Elora ${c.codigo} foi aprovado. Para o perfume ir para separação, escolha a data da 1ª parcela e assine o contrato em Minha Conta: ${site}`), '_blank'); }} className={b1}>Aprovar</button>
+                                                        <button disabled={ocupado} onClick={async () => { if (!confirm(`Aprovar o crediário de ${c.cliente.nome} em ${nDecisao}x?`)) return; const r = await agir('admin-decidir', { decisao: 'aprovar', nParcelas: nDecisao }); if (r) window.open(wa(c.cliente.telefone, `Boa notícia, ${c.cliente.nome.split(' ')[0]}! Seu EloraCred ${c.codigo} foi aprovado. Para o perfume ir para separação, escolha a data da 1ª parcela e assine o contrato em Minha Conta: ${site}`), '_blank'); }} className={b1}>Aprovar</button>
                                                         <button disabled={ocupado} onClick={async () => { const motivo = prompt('Motivo interno da recusa (o cliente não vê):', ''); if (motivo === null) return; const r = await agir('admin-decidir', { decisao: 'recusar', motivo }); if (r) window.open(wa(c.cliente.telefone, `Olá, ${c.cliente.nome.split(' ')[0]}. Infelizmente não conseguimos aprovar o Crediário ${c.codigo} desta vez. Em Minha Conta você pode terminar a compra no cartão ou PIX com a entrada abatida, ou pedir a devolução da entrada: ${site}`), '_blank'); }} className={bR}>Recusar</button>
                                                     </div>
                                                 </div>
@@ -3382,7 +3428,7 @@ const { useState, useEffect, useRef, useContext } = React;
                                         {c.status === 'Aprovado' && (
                                             <div className={sec}>
                                                 <p className="text-sm">Aprovado em {dataBR(c.aprovadoEm)}. Aguardando o cliente aceitar o contrato em Minha Conta.</p>
-                                                <a href={wa(c.cliente.telefone, `Olá, ${c.cliente.nome.split(' ')[0]}! Seu Crediário Elora ${c.codigo} está aprovado. Falta só aceitar o contrato em Minha Conta para enviarmos o perfume: ${site}`)} target="_blank" rel="noreferrer" className={`${b2} inline-flex items-center gap-1.5 mt-2`}><IconeWhats className="w-3.5 h-3.5" /> Lembrar o cliente</a>
+                                                <a href={wa(c.cliente.telefone, `Olá, ${c.cliente.nome.split(' ')[0]}! Seu EloraCred ${c.codigo} está aprovado. Falta só aceitar o contrato em Minha Conta para enviarmos o perfume: ${site}`)} target="_blank" rel="noreferrer" className={`${b2} inline-flex items-center gap-1.5 mt-2`}><IconeWhats className="w-3.5 h-3.5" /> Lembrar o cliente</a>
                                             </div>
                                         )}
 
@@ -3405,7 +3451,7 @@ const { useState, useEffect, useRef, useContext } = React;
                                                                     </td>
                                                                     <td className="py-2.5">
                                                                         <div className="flex flex-wrap gap-1.5">
-                                                                            {p.status !== 'paga' && <a href={wa(c.cliente.telefone, p.atraso > 0 ? `Olá, ${c.cliente.nome.split(' ')[0]}. A ${p.n}ª parcela do seu Crediário Elora venceu em ${dataBR(p.vencimento)}. Valor atualizado hoje: ${brl(p.atualizado ? p.atualizado.valor : p.valor)}. Pague em Minha Conta: ${site} — qualquer dúvida, estamos aqui.` : `Olá, ${c.cliente.nome.split(' ')[0]}! Lembrete: a ${p.n}ª parcela do seu Crediário Elora, de ${brl(p.valor)}, vence em ${dataBR(p.vencimento)}. Pague por PIX ou cartão em Minha Conta: ${site}`)} target="_blank" rel="noreferrer" className="text-[10px] font-bold uppercase tracking-wider text-emerald-600 border border-emerald-300 rounded px-2 py-1">Cobrar</a>}
+                                                                            {p.status !== 'paga' && <a href={wa(c.cliente.telefone, p.atraso > 0 ? `Olá, ${c.cliente.nome.split(' ')[0]}. A ${p.n}ª parcela do seu EloraCred venceu em ${dataBR(p.vencimento)}. Valor atualizado hoje: ${brl(p.atualizado ? p.atualizado.valor : p.valor)}. Pague em Minha Conta: ${site} — qualquer dúvida, estamos aqui.` : `Olá, ${c.cliente.nome.split(' ')[0]}! Lembrete: a ${p.n}ª parcela do seu EloraCred, de ${brl(p.valor)}, vence em ${dataBR(p.vencimento)}. Pague por PIX ou cartão em Minha Conta: ${site}`)} target="_blank" rel="noreferrer" className="text-[10px] font-bold uppercase tracking-wider text-emerald-600 border border-emerald-300 rounded px-2 py-1">Cobrar</a>}
                                                                             {p.status !== 'paga' && <button disabled={ocupado} onClick={() => { const v = prompt(`Valor recebido na ${p.n}ª parcela (fora do site):`, String((p.atualizado ? p.atualizado.valor : p.valor).toFixed(2))); if (v === null) return; agir('admin-parcela', { n: p.n, op: 'paga-manual', valor: Number(String(v).replace(',', '.')) }); }} className="text-[10px] font-bold uppercase tracking-wider border border-slate-300 dark:border-slate-600 rounded px-2 py-1">Marcar paga</button>}
                                                                             {p.status !== 'paga' && p.atraso > 0 && !(p.negativacao && p.negativacao.enviadoEm) && <button disabled={ocupado} onClick={() => { if (!confirm(`Registrar que a ${p.n}ª parcela foi enviada para negativação?\n\nAntes, no portal da Serasa: confira valor e dados (negativação indevida gera processo). A Serasa avisa o cliente e dá prazo para pagar antes de incluir.\n\nSe o cliente pagar depois, a baixa é obrigatória em até 5 dias úteis.`)) return; agir('admin-parcela', { n: p.n, op: 'negativada' }); }} className="text-[10px] font-bold uppercase tracking-wider border border-red-300 text-red-600 rounded px-2 py-1">Negativei</button>}
                                                                             {p.negativacao && p.negativacao.enviadoEm && !p.negativacao.baixaEm && p.status === 'paga' && <button disabled={ocupado} onClick={() => agir('admin-parcela', { n: p.n, op: 'baixa' })} className="text-[10px] font-bold uppercase tracking-wider bg-red-600 text-white rounded px-2 py-1">Baixa feita</button>}
@@ -3877,7 +3923,7 @@ const { useState, useEffect, useRef, useContext } = React;
                 // ?crediario=teste mostra o crediário neste navegador antes de ser ligado; ?crediario=sair desfaz
                 if (modo === 'teste' || modo === 'sair') {
                     try { if (modo === 'teste') localStorage.setItem('elora_crediario_teste', '1'); else localStorage.removeItem('elora_crediario_teste'); } catch (e) {}
-                    alert(modo === 'teste' ? 'Modo de teste do Crediário Elora ligado neste navegador.' : 'Modo de teste do crediário desligado.');
+                    alert(modo === 'teste' ? 'Modo de teste do EloraCred ligado neste navegador.' : 'Modo de teste do EloraCred desligado.');
                     window.history.replaceState({}, '', '/');
                     return;
                 }
