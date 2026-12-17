@@ -17,6 +17,8 @@ const { useState, useEffect, useRef, useContext } = React;
         const ADMIN_UIDS = ['VDHlilV28AZEcyhCHvw76IR4PmQ2'];
 
         const STATUS_PEDIDO = ['Aguardando Pagamento', 'Crediário em análise', 'Pago', 'Em separação', 'Enviado', 'Entregue', 'Cancelado'];
+        // Nome mostrado na tela (o valor salvo continua o mesmo)
+        const rotuloStatus = (s) => s === 'Crediário em análise' ? 'EloraCred em análise' : s;
         const STATUS_CORES = {
             'Aguardando Pagamento': 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400',
             'Crediário em análise': 'bg-violet-100 text-violet-700 dark:bg-violet-900/30 dark:text-violet-300',
@@ -174,17 +176,17 @@ const { useState, useEffect, useRef, useContext } = React;
             return (
                 <div className={`flex flex-col ${grande ? 'items-start gap-1.5' : 'items-center gap-1'} w-full`}>
                     {antigo > 0 && <span className={`${grande ? 'text-sm' : 'text-xs'} text-slate-400 line-through`}>{brl(antigo)}</span>}
-                    <span className={`${grande ? 'text-3xl font-semibold' : 'text-xl font-bold'} text-slate-900 dark:text-white leading-none`}>{brl(v)}</span>
+                    <span className={`${grande ? 'text-3xl font-semibold' : 'text-lg sm:text-xl font-bold'} text-slate-900 dark:text-white leading-none`}>{brl(v)}</span>
                     {cfg.pixDesconto > 0 && (
-                        <span className={`flex items-center gap-1.5 ${grande ? 'text-sm mt-2' : 'text-xs mt-1'} text-slate-600 dark:text-slate-300`}>
-                            <IconePix className={grande ? 'w-5 h-5' : 'w-4 h-4'} />
+                        <span className={`flex items-center gap-1 sm:gap-1.5 ${grande ? 'text-sm mt-2' : 'text-[11px] sm:text-xs mt-1'} text-slate-600 dark:text-slate-300`}>
+                            <IconePix className={grande ? 'w-5 h-5' : 'w-3.5 h-3.5 sm:w-4 sm:h-4'} />
                             <strong className="text-[#1f9a8c] dark:text-[#4fd1c1]">{brl(precoPix(v, cfg))}</strong> com Pix
                         </span>
                     )}
                     {parc > 1 && (
-                        <span className={`flex items-center gap-1.5 ${grande ? 'text-sm' : 'text-xs'} text-slate-500 dark:text-slate-400`}>
-                            <Icon name="credit-card" className={`${grande ? 'w-5 h-5' : 'w-4 h-4'} text-slate-400`} />
-                            {parc}x de <strong className="text-slate-700 dark:text-slate-200">{brl(v / parc)}</strong> sem juros
+                        <span className={`flex items-center gap-1 sm:gap-1.5 ${grande ? 'text-sm' : 'text-[11px] sm:text-xs'} text-slate-500 dark:text-slate-400`}>
+                            <Icon name="credit-card" className={`${grande ? 'w-5 h-5' : 'w-3.5 h-3.5 sm:w-4 sm:h-4 hidden sm:block'} text-slate-400`} />
+                            {parc}x de <strong className="text-slate-700 dark:text-slate-200">{brl(v / parc)}</strong> <span className={grande ? '' : 'hidden sm:inline'}>sem juros</span>
                         </span>
                     )}
                     {grande && crediarioVisivel(cfg) && v >= cfg.crediario.valorMinimo && (() => {
@@ -317,6 +319,7 @@ const { useState, useEffect, useRef, useContext } = React;
                             <ul className="space-y-3 text-slate-500 dark:text-slate-400">
                                 <li className="flex items-center gap-2 justify-center md:justify-start"><Icon name="credit-card" className="w-4 h-4 text-elora-gold" /> {cfg.parcelas > 1 ? `Cartão em até ${cfg.parcelas}x sem juros` : 'Cartão de crédito'}</li>
                                 <li className="flex items-center gap-2 justify-center md:justify-start"><Icon name="qr-code" className="w-4 h-4 text-elora-gold" /> PIX{cfg.pixDesconto > 0 ? ` com ${cfg.pixDesconto}% de desconto` : ''}</li>
+                                {crediarioVisivel(cfg) && <li className="flex items-center gap-2 justify-center md:justify-start"><Icon name="calendar-check" className="w-4 h-4 text-elora-gold" /> EloraCred: entrada + parcelas sem cartão</li>}
                                 <li className="flex items-center gap-2 justify-center md:justify-start"><Icon name="shield-check" className="w-4 h-4 text-elora-gold" /> Pagamento seguro via Asaas</li>
                                 <li className="flex items-center gap-2 justify-center md:justify-start"><Icon name="truck" className="w-4 h-4 text-elora-gold" /> Envio para todo o Brasil</li>
                             </ul>
@@ -495,7 +498,7 @@ const { useState, useEffect, useRef, useContext } = React;
         function WhatsAppButton() {
             return (
                 <a href={linkWhats("Olá, Elora Parfums! Preciso de ajuda no site.")} aria-label="Falar no WhatsApp" target="_blank" rel="noreferrer" 
-                   className="fixed bottom-6 right-6 bg-[#25D366] p-3.5 rounded-full shadow-2xl hover:bg-[#128C7E] transition-colors z-50 flex items-center justify-center hover:scale-110">
+                   className="fixed bottom-[max(env(safe-area-inset-bottom),16px)] right-4 sm:bottom-6 sm:right-6 bg-[#25D366] p-3 sm:p-3.5 rounded-full shadow-2xl hover:bg-[#128C7E] transition-colors z-50 flex items-center justify-center hover:scale-110">
                     <svg width="28" height="28" viewBox="0 0 24 24" fill="white" xmlns="http://www.w3.org/2000/svg">
                         <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.888-.788-1.487-1.761-1.66-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51h-.57c-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413Z"/>
                     </svg>
@@ -530,6 +533,26 @@ const { useState, useEffect, useRef, useContext } = React;
         }
 
         // CARTÃO DE PRODUTO AGORA RECEBE isFav E onToggleFav DE FORA
+        // Faixa de destaque do EloraCred na página inicial
+        function FaixaEloraCred({ onSaibaMais, logado }) {
+            const cfg = useContext(ConfigLoja);
+            if (!crediarioVisivel(cfg)) return null;
+            const cr = cfg.crediario || CREDIARIO_PADRAO;
+            return (
+                <section className="bg-gradient-to-r from-[#0A1128] to-[#1b2550] text-white">
+                    <div className="max-w-7xl mx-auto px-4 py-5 sm:py-6 flex flex-col sm:flex-row items-center gap-3 sm:gap-6 text-center sm:text-left">
+                        <span className="w-11 h-11 rounded-full bg-elora-gold/15 flex items-center justify-center shrink-0"><Icon name="calendar-check" className="w-5 h-5 text-elora-gold" /></span>
+                        <div className="flex-1">
+                            <p className="text-[10px] uppercase tracking-[0.3em] text-elora-gold font-bold">EloraCred</p>
+                            <p className="font-serif text-lg sm:text-xl mt-0.5">{brl(cr.limitePadrao ?? 300)} pré-aprovado para você</p>
+                            <p className="text-xs text-white/70 mt-0.5">Entrada no PIX + até {cr.maxParcelas}x sem juros, sem cartão de crédito. Sujeito a análise.</p>
+                        </div>
+                        <button type="button" onClick={onSaibaMais} className="border border-elora-gold text-elora-gold hover:bg-elora-gold hover:text-white px-5 py-2.5 rounded-md text-[11px] font-bold uppercase tracking-widest transition-colors whitespace-nowrap">{logado ? 'Ver meu limite' : 'Criar conta e usar'}</button>
+                    </div>
+                </section>
+            );
+        }
+
         function ProductCard({ produto, onClick, onAddToCart, onBuyNow, darkMode, isFav, onToggleFav }) {
             const [imgIndex, setImgIndex] = useState(0);
             
@@ -554,20 +577,20 @@ const { useState, useEffect, useRef, useContext } = React;
             };
 
             return (
-                <div className={`group flex flex-col ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-100'} border shadow-lg hover:shadow-2xl transition-all duration-500 p-4 sm:p-5 rounded-xl relative`}>
-                    <div className="absolute top-6 right-6 z-30 flex flex-col gap-2 opacity-100 lg:opacity-0 group-hover:opacity-100 transition-opacity">
-                        <button onClick={toggleFav} className="bg-white/90 dark:bg-slate-800/90 p-2 rounded-full shadow hover:scale-110 transition-transform">
+                <div className={`group flex flex-col ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-100'} border shadow-lg hover:shadow-2xl transition-all duration-500 p-2.5 sm:p-5 rounded-xl relative`}>
+                    <div className="absolute top-4 right-4 sm:top-6 sm:right-6 z-30 flex flex-col gap-2 opacity-100 lg:opacity-0 group-hover:opacity-100 transition-opacity">
+                        <button onClick={toggleFav} aria-label={isFav ? 'Tirar dos favoritos' : 'Salvar nos favoritos'} className="bg-white/90 dark:bg-slate-800/90 p-2 rounded-full shadow hover:scale-110 transition-transform">
                             <Icon name="heart" className={`w-4 h-4 ${isFav ? 'fill-red-500 text-red-500' : 'text-slate-400'}`} />
                         </button>
-                        <button onClick={shareWhats} className="bg-white/90 dark:bg-slate-800/90 p-2 rounded-full shadow hover:scale-110 transition-transform hover:text-green-500">
+                        <button onClick={shareWhats} aria-label="Compartilhar" className="hidden sm:block bg-white/90 dark:bg-slate-800/90 p-2 rounded-full shadow hover:scale-110 transition-transform hover:text-green-500">
                             <Icon name="share-2" className="w-4 h-4 text-slate-400" />
                         </button>
                     </div>
 
-                    <div className="relative aspect-[4/5] bg-slate-50 dark:bg-slate-800 overflow-hidden flex items-center justify-center p-4 mb-5 rounded-md cursor-pointer group/img" onClick={() => onClick(produto)}>
-                        <div className="absolute top-3 left-3 z-20 flex flex-col gap-1.5 items-start">
+                    <div className="relative aspect-[4/5] bg-slate-50 dark:bg-slate-800 overflow-hidden flex items-center justify-center sm:p-4 mb-3 sm:mb-5 rounded-md cursor-pointer group/img" onClick={() => onClick(produto)}>
+                        <div className="absolute top-2 left-2 sm:top-3 sm:left-3 z-20 flex flex-col gap-1.5 items-start">
                             {produto.categoria && <span className="bg-elora-gold text-white text-[8px] font-bold uppercase tracking-widest px-2 py-1 rounded-sm shadow-sm">{produto.categoria}</span>}
-                            {produto.familia && <span className="bg-slate-900/80 backdrop-blur-sm text-slate-100 text-[8px] font-bold uppercase tracking-widest px-2 py-1 rounded-sm shadow-sm">{produto.familia}</span>}
+                            {produto.familia && <span className="hidden sm:inline bg-slate-900/80 backdrop-blur-sm text-slate-100 text-[8px] font-bold uppercase tracking-widest px-2 py-1 rounded-sm shadow-sm">{produto.familia}</span>}
                             {esgotado && <span className="bg-red-600 text-white text-[8px] font-bold uppercase tracking-widest px-2 py-1 rounded-sm shadow-sm">Esgotado</span>}
                         </div>
                         {descontoPct(produto) > 0 && !esgotado && <span className="absolute bottom-3 left-3 z-20 bg-red-600 text-white text-[10px] font-bold tracking-wider px-2.5 py-1 rounded-full shadow-md">{descontoPct(produto)}% OFF</span>}
@@ -591,7 +614,7 @@ const { useState, useEffect, useRef, useContext } = React;
                     
                     <div className="text-center mt-auto flex flex-col items-center z-20 relative">
                         <span className="text-elora-gold text-[10px] font-bold uppercase tracking-widest mb-1 block">{produto.marca}</span>
-                        <h3 className="text-lg font-serif mb-1 hover:text-elora-gold transition-colors cursor-pointer leading-tight" onClick={() => onClick(produto)}>{produto.nome}</h3>
+                        <h3 className="text-[15px] sm:text-lg font-serif mb-1 hover:text-elora-gold transition-colors cursor-pointer leading-tight" onClick={() => onClick(produto)}>{produto.nome}</h3>
                         
                         {numVendidos > 0 ? (
                             <div className="flex items-center gap-1 mb-2 mt-1">
@@ -600,17 +623,17 @@ const { useState, useEffect, useRef, useContext } = React;
                             </div>
                         ) : <div className="mb-2"></div>}
 
-                        <div className="mb-5 w-full"><BlocoPreco produto={produto} /></div>
+                        <div className="mb-3 sm:mb-5 w-full"><BlocoPreco produto={produto} /></div>
 
                         {esgotado ? (
                             <div className="w-full py-3 text-[10px] font-bold uppercase tracking-widest rounded-md bg-slate-100 dark:bg-slate-800 text-slate-400 text-center">Esgotado</div>
                         ) : (
-                        <div className="grid grid-cols-2 gap-2 w-full">
-                            <button onClick={() => onAddToCart(produto)} className="w-full border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 py-3 text-[10px] font-bold uppercase tracking-widest hover:bg-slate-50 dark:hover:bg-slate-800 transition-all rounded-md flex justify-center items-center gap-1.5" title="Adicionar à Sacola">
-                                <Icon name="shopping-bag" className="w-4 h-4" /> Sacola
+                        <div className="grid grid-cols-[44px_1fr] sm:grid-cols-2 gap-2 w-full">
+                            <button onClick={() => onAddToCart(produto)} aria-label="Adicionar à sacola" className="w-full border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 py-3 text-[10px] font-bold uppercase tracking-widest hover:bg-slate-50 dark:hover:bg-slate-800 transition-all rounded-md flex justify-center items-center gap-1.5" title="Adicionar à Sacola">
+                                <Icon name="shopping-bag" className="w-4 h-4" /> <span className="hidden sm:inline">Sacola</span>
                             </button>
                             <button onClick={() => onBuyNow(produto)} className="w-full bg-elora-gold border border-elora-gold text-white py-3 text-[10px] font-bold uppercase tracking-widest hover:bg-slate-900 hover:border-slate-900 transition-all rounded-md flex justify-center items-center gap-1.5 shadow-lg shadow-elora-gold/20">
-                                <Icon name="zap" className="w-4 h-4" /> Comprar
+                                <Icon name="zap" className="w-4 h-4 hidden sm:block" /> Comprar
                             </button>
                         </div>
                         )}
@@ -641,7 +664,7 @@ const { useState, useEffect, useRef, useContext } = React;
                             <button onClick={voltarParaLoja} className="bg-elora-gold text-white px-8 py-3 text-xs font-bold uppercase tracking-widest hover:bg-slate-900 transition-colors rounded-md shadow-lg shadow-elora-gold/20">Ver Catálogo</button>
                         </div>
                     ) : (
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 sm:gap-8">
+                        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-8">
                             {favoritedProducts.map((produto) => (
                                 <ProductCard 
                                     key={produto.id} 
@@ -680,9 +703,9 @@ const { useState, useEffect, useRef, useContext } = React;
             const similares = todosProdutos.filter(p => p.id !== produto.id && (p.familia === produto.familia || p.categoria === produto.categoria)).slice(0, 4);
 
             return (
-                <div className="fixed inset-0 bg-slate-900/80 z-[100] flex items-center justify-center p-4 backdrop-blur-md">
-                    <div className={`${darkMode ? 'bg-slate-900 text-slate-100 border-slate-800' : 'bg-white text-slate-900 border-slate-200'} border p-6 sm:p-8 max-w-4xl w-full relative animate-fade-in shadow-2xl rounded-2xl flex flex-col max-h-[90vh] overflow-y-auto`}>
-                        <button onClick={onClose} className="absolute top-4 right-4 text-slate-400 hover:text-elora-gold transition-colors z-20"><Icon name="x" className="w-6 h-6" /></button>
+                <div className="fixed inset-0 bg-slate-900/80 z-[100] flex items-end sm:items-center justify-center p-0 sm:p-4 backdrop-blur-md" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+                    <div className={`${darkMode ? 'bg-slate-900 text-slate-100 border-slate-800' : 'bg-white text-slate-900 border-slate-200'} border p-5 pb-0 sm:p-8 max-w-4xl w-full relative animate-fade-in shadow-2xl rounded-t-2xl sm:rounded-2xl flex flex-col max-h-[92vh] sm:max-h-[90vh] overflow-y-auto`}>
+                        <button onClick={onClose} aria-label="Fechar" className="absolute top-3 right-3 sm:top-4 sm:right-4 w-10 h-10 rounded-full bg-white/80 dark:bg-slate-800/80 flex items-center justify-center text-slate-500 hover:text-elora-gold transition-colors z-30"><Icon name="x" className="w-6 h-6" /></button>
                         
                         <div className="flex flex-col md:flex-row gap-8">
                             <div className="w-full md:w-1/2 flex flex-col gap-4">
@@ -734,20 +757,22 @@ const { useState, useEffect, useRef, useContext } = React;
                                 {estaEsgotado(produto) ? (
                                     <div className="w-full mt-auto py-4 text-xs font-bold uppercase tracking-widest rounded-md bg-slate-100 dark:bg-slate-800 text-slate-400 text-center">Esgotado no momento</div>
                                 ) : (
-                                <div className="grid grid-cols-2 gap-3 w-full mt-auto">
-                                    <button onClick={() => { onAddToCart(produto); onClose(); }} className="w-full border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 py-4 text-xs font-bold uppercase tracking-widest hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors rounded-md flex items-center justify-center gap-2">
-                                        <Icon name="shopping-bag" className="w-4 h-4" /> Adicionar à Sacola
-                                    </button>
-                                    <button onClick={() => { onBuyNow(produto); onClose(); }} className="w-full bg-elora-gold text-white py-4 text-xs font-bold uppercase tracking-widest hover:bg-slate-900 transition-colors rounded-md shadow-lg shadow-elora-gold/20 flex items-center justify-center gap-2">
-                                        <Icon name="zap" className="w-4 h-4" /> Comprar Agora
-                                    </button>
+                                <div className={`sticky bottom-0 -mx-5 px-5 py-3 sm:static sm:mx-0 sm:px-0 sm:py-0 mt-auto z-20 border-t sm:border-0 ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-100'}`}>
+                                    <div className="grid grid-cols-[auto_1fr] sm:grid-cols-2 gap-3 w-full">
+                                        <button onClick={() => { onAddToCart(produto); onClose(); }} aria-label="Adicionar à sacola" className="w-full border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 px-4 py-4 text-xs font-bold uppercase tracking-wider sm:tracking-widest hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors rounded-md flex items-center justify-center gap-2">
+                                            <Icon name="shopping-bag" className="w-4 h-4" /> <span className="hidden sm:inline">Adicionar à Sacola</span>
+                                        </button>
+                                        <button onClick={() => { onBuyNow(produto); onClose(); }} className="w-full bg-elora-gold text-white py-4 text-xs font-bold uppercase tracking-wider sm:tracking-widest hover:bg-slate-900 transition-colors rounded-md shadow-lg shadow-elora-gold/20 flex items-center justify-center gap-2">
+                                            <Icon name="zap" className="w-4 h-4" /> Comprar · {brl(precoSeguro)}
+                                        </button>
+                                    </div>
                                 </div>
                                 )}
                             </div>
                         </div>
 
                         {similares.length > 0 && (
-                            <div className="w-full mt-12 pt-8 border-t border-slate-200 dark:border-slate-800">
+                            <div className="w-full mt-12 pt-8 pb-6 sm:pb-0 border-t border-slate-200 dark:border-slate-800">
                                 <h3 className="text-xl sm:text-2xl font-serif mb-6 text-center">Você também vai amar...</h3>
                                 <div className="grid grid-cols-2 md:grid-cols-4 gap-4 sm:gap-6">
                                     {similares.map(sim => (
@@ -913,6 +938,7 @@ const { useState, useEffect, useRef, useContext } = React;
         }
 
         function AuthModal({ onClose, onSuccess, mensagemExtra, darkMode }) {
+            const [verSenha, setVerSenha] = useState(false);
             const [viewMode, setViewMode] = useState('login'); 
             const [loading, setLoading] = useState(false);
             const [formData, setFormData] = useState({ nome: '', email: '', telefone: '', cpf: '', senha: '', confirmarSenha: '' });
@@ -1011,7 +1037,10 @@ const { useState, useEffect, useRef, useContext } = React;
                                 <div className="space-y-3">
                                     <div>
                                         <label className="block text-[10px] text-slate-400 uppercase tracking-widest mb-1 font-semibold">Senha *</label>
-                                        <input type="password" name="senha" value={formData.senha} onChange={handleChange} required className={`w-full ${darkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-slate-50 border-slate-200'} border p-3 text-sm outline-none focus:border-elora-gold rounded-md`} placeholder="••••••••" />
+                                        <div className="relative">
+                                            <input type={verSenha ? 'text' : 'password'} name="senha" value={formData.senha} onChange={handleChange} required autoComplete={viewMode === 'register' ? 'new-password' : 'current-password'} className={`w-full ${darkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-slate-50 border-slate-200'} border p-3 pr-12 text-base sm:text-sm outline-none focus:border-elora-gold rounded-md`} placeholder="••••••••" />
+                                            <button type="button" onClick={() => setVerSenha(v => !v)} aria-label={verSenha ? 'Esconder a senha' : 'Mostrar a senha'} className="absolute right-1 top-1/2 -translate-y-1/2 w-10 h-10 flex items-center justify-center text-slate-400 hover:text-elora-gold"><Icon name={verSenha ? 'eye-off' : 'eye'} className="w-5 h-5" /></button>
+                                        </div>
                                         
                                         {viewMode === 'register' && (
                                             <div className="mt-2">
@@ -1071,6 +1100,7 @@ const { useState, useEffect, useRef, useContext } = React;
         }
 
         function CartSidebar({ isOpen, onClose, cart, removeFromCart, alterarQtd, onCheckout, darkMode }) {
+            const cfgLoja = useContext(ConfigLoja);
             if (!isOpen) return null;
             const total = totalCarrinho(cart);
 
@@ -1112,7 +1142,9 @@ const { useState, useEffect, useRef, useContext } = React;
                         {cart.length > 0 && (
                             <div className="p-6 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50">
                                 <div className="flex justify-between font-serif text-xl mb-1"><span>Subtotal</span><span className="text-elora-gold">{brl(total)}</span></div>
-                                <p className="text-[10px] text-slate-500 mb-5 text-right">Frete calculado no próximo passo</p>
+                                {cfgLoja.pixDesconto > 0 && <p className="text-xs text-right text-slate-600 dark:text-slate-300 flex items-center justify-end gap-1.5"><IconePix className="w-3.5 h-3.5" /> <strong className="text-[#1f9a8c] dark:text-[#4fd1c1]">{brl(precoPix(total, cfgLoja))}</strong> no PIX</p>}
+                                {crediarioVisivel(cfgLoja) && <p className="text-xs text-right text-slate-500 mt-1">ou no <strong className="text-slate-700 dark:text-slate-200">EloraCred</strong>: entrada + até {cfgLoja.crediario.maxParcelas}x sem juros</p>}
+                                <p className="text-[10px] text-slate-500 mb-5 mt-2 text-right">Frete calculado no próximo passo</p>
                                 <button onClick={onCheckout} className="w-full bg-elora-gold text-white py-4 text-xs font-bold uppercase tracking-widest hover:bg-slate-900 transition-colors rounded-md shadow-lg shadow-elora-gold/20">Finalizar Compra</button>
                             </div>
                         )}
@@ -1839,7 +1871,7 @@ const { useState, useEffect, useRef, useContext } = React;
                                                     <p className="text-xs font-bold tracking-wider">{p.order_nsu}</p>
                                                     <p className="text-[10px] text-slate-400">{formatarData(p.dataCriacao)}</p>
                                                 </div>
-                                                <span className={`text-[10px] font-bold uppercase tracking-widest px-2.5 py-1 rounded-full ${STATUS_CORES[p.status] || STATUS_CORES['Aguardando Pagamento']}`}>{p.status}</span>
+                                                <span className={`text-[10px] font-bold uppercase tracking-widest px-2.5 py-1 rounded-full ${STATUS_CORES[p.status] || STATUS_CORES['Aguardando Pagamento']}`}>{rotuloStatus(p.status)}</span>
                                             </div>
                                             <ItensPedido itens={p.itens} />
                                             <div className="flex flex-wrap justify-between items-end gap-2 mt-4 pt-3 border-t border-slate-100 dark:border-slate-800">
@@ -2387,7 +2419,7 @@ const { useState, useEffect, useRef, useContext } = React;
             if (!ct) return <p className="text-sm text-red-600">{erro} <button type="button" onClick={() => buscar('')} className="underline">Tentar de novo</button></p>;
             return (
                 <div className="space-y-6">
-                    <p className="text-sm text-slate-600 dark:text-slate-300"><strong className="text-emerald-600">Crediário aprovado!</strong> Falta pouco: escolha quando quer pagar a 1ª parcela e assine o contrato.</p>
+                    <p className="text-sm text-slate-600 dark:text-slate-300"><strong className="text-emerald-600">EloraCred aprovado!</strong> Falta pouco: escolha quando quer pagar a 1ª parcela e assine o contrato.</p>
 
                     <div>
                         <p className={rot}>1. Quando você quer pagar a 1ª parcela?</p>
@@ -2478,7 +2510,7 @@ const { useState, useEffect, useRef, useContext } = React;
             const anteriores = useRef(null);
             const MSG_STATUS = {
                 'Em análise': ['Entrada recebida', 'Agora conferimos suas fotos e analisamos o crédito.'],
-                'Aprovado': ['Crediário aprovado!', 'Escolha a data da 1ª parcela e assine o contrato.'],
+                'Aprovado': ['EloraCred aprovado!', 'Escolha a data da 1ª parcela e assine o contrato.'],
                 'Recusado': ['Resposta do seu EloraCred', 'Veja abaixo como seguir com a compra.'],
                 'Ativo': ['Contrato assinado', 'Seu perfume já foi para separação.']
             };
@@ -2627,7 +2659,7 @@ const { useState, useEffect, useRef, useContext } = React;
                                                     </div>
                                                 );
                                             })}
-                                            {c.status === 'Quitado' && <p className="pt-3 text-sm text-emerald-600 font-semibold">Crediário quitado. Obrigado! Na próxima compra a aprovação é mais rápida.</p>}
+                                            {c.status === 'Quitado' && <p className="pt-3 text-sm text-emerald-600 font-semibold">EloraCred quitado. Obrigado! Na próxima compra a aprovação é mais rápida.</p>}
                                             {c.status === 'Ativo' && <p className="pt-3 text-[11px] text-slate-400">Pague cada parcela no PIX, aqui mesmo. Atraso: multa de 2% + juros de 1% ao mês. Você pode antecipar parcelas quando quiser.</p>}
                                             {c.status === 'Ativo' && <div className="pt-3"><AvisosBotao email={email} compacto /></div>}
                                             {c.contratoAceitoEm && <VerContrato c={c} />}
@@ -2647,7 +2679,7 @@ const { useState, useEffect, useRef, useContext } = React;
                                         </div>
                                     )}
                                     {c.status === 'Convertido' && <p className="text-sm text-emerald-600">Pedido pago (entrada + restante). Já está em separação.</p>}
-                                    {c.status === 'Cancelado' && <p className="text-sm text-slate-500">Crediário cancelado.{c.recusa && c.recusa.reembolsoFeito ? ' A entrada foi devolvida.' : ''}</p>}
+                                    {c.status === 'Cancelado' && <p className="text-sm text-slate-500">EloraCred cancelado.{c.recusa && c.recusa.reembolsoFeito ? ' A entrada foi devolvida.' : ''}</p>}
                                 </div>
                             );
                         })}
@@ -2916,7 +2948,7 @@ const { useState, useEffect, useRef, useContext } = React;
                 const crLim = Number(String(form.crLimite).replace(',', '.'));
                 const crMaxA = parseInt(form.crMaxAbertos);
                 if (isNaN(crLim) || crLim < 0) return alert('Limite pré-aprovado inválido.');
-                if (isNaN(crMaxA) || crMaxA < 1 || crMaxA > 10) return alert('Crediários ao mesmo tempo: de 1 a 10.');
+                if (isNaN(crMaxA) || crMaxA < 1 || crMaxA > 10) return alert('Compras no EloraCred ao mesmo tempo: de 1 a 10.');
                 if (form.crAtivo && !crediarioAtivoAntes && !confirm('Ligar o EloraCred para TODOS os clientes? Confira antes: CNPJ, contrato revisado por advogado e conta para consulta de CPF.')) return;
                 setSalvando(true);
                 try {
@@ -2974,8 +3006,8 @@ const { useState, useEffect, useRef, useContext } = React;
                             <div><label className={rotulo}>Compra mínima (R$)</label><input type="number" min="0" step="10" value={form.crMinimo} onChange={e => setForm({ ...form, crMinimo: e.target.value })} className={campo} /></div>
                         </div>
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                            <div><label className={rotulo}>Limite pré-aprovado por cliente (R$)</label><input type="number" min="0" step="50" value={form.crLimite} onChange={e => setForm({ ...form, crLimite: e.target.value })} className={campo} /><p className="text-[11px] text-slate-400 mt-1">Vale para o saldo a prazo em aberto (o que o cliente ainda deve). Dá para mudar por cliente na aba Crediário.</p></div>
-                            <div><label className={rotulo}>Crediários ao mesmo tempo</label><input type="number" min="1" max="10" value={form.crMaxAbertos} onChange={e => setForm({ ...form, crMaxAbertos: e.target.value })} className={campo} /></div>
+                            <div><label className={rotulo}>Limite pré-aprovado por cliente (R$)</label><input type="number" min="0" step="50" value={form.crLimite} onChange={e => setForm({ ...form, crLimite: e.target.value })} className={campo} /><p className="text-[11px] text-slate-400 mt-1">Vale para o saldo a prazo em aberto (o que o cliente ainda deve). Dá para mudar por cliente na aba EloraCred.</p></div>
+                            <div><label className={rotulo}>Compras no EloraCred ao mesmo tempo</label><input type="number" min="1" max="10" value={form.crMaxAbertos} onChange={e => setForm({ ...form, crMaxAbertos: e.target.value })} className={campo} /></div>
                         </div>
                         <div>
                             <label className={rotulo}>Vendedor no contrato (nome, CPF ou CNPJ e endereço)</label>
@@ -3519,7 +3551,10 @@ const { useState, useEffect, useRef, useContext } = React;
             );
         }
 
+        const ABAS_ADMIN = [['resumo', 'Resumo', 'bar-chart-3'], ['pedidos', 'Pedidos', 'package'], ['produtos', 'Catálogo', 'flask-conical'], ['banners', 'Banners', 'image'], ['cupons', 'Cupons', 'ticket'], ['crediario', 'EloraCred', 'calendar-check'], ['config', 'Configurações', 'settings']];
         function AdminDashboard({ produtos, setProdutos, darkMode, logout, recarregarConfig, recarregarBanners }) {
+            const [menuAberto, setMenuAberto] = useState(false);
+            useEffect(() => { if (!menuAberto) return; const fechar = (e) => { if (e.key === 'Escape') setMenuAberto(false); }; window.addEventListener('keydown', fechar); const antes = document.body.style.overflow; document.body.style.overflow = 'hidden'; return () => { window.removeEventListener('keydown', fechar); document.body.style.overflow = antes; }; }, [menuAberto]);
             const [aba, setAba] = useState(() => { try { const v = sessionStorage.getItem('elora_painel'); if (v) { sessionStorage.removeItem('elora_painel'); return v; } } catch (e) {} return 'resumo'; });
             const [pedidosAll, setPedidosAll] = useState([]);
             const [carregandoPedidos, setCarregandoPedidos] = useState(false);
@@ -3660,7 +3695,9 @@ const { useState, useEffect, useRef, useContext } = React;
                 } catch (e) { alert("Erro ao excluir."); }
             };
 
-            const [filtroStatus, setFiltroStatus] = useState('Todos');
+            const [filtroStatus, setFiltroStatus] = useState('Para enviar');
+            const [pedidoAberto, setPedidoAberto] = useState(null);
+            const passaFiltro = (p, f) => f === 'Todos' || (f === 'Para enviar' ? ['Pago', 'Em separação'].includes(p.status) : p.status === f);
             const atualizarPedido = async (id, campos) => {
                 try {
                     await window.updateDoc(window.doc(window.db, "pedidos", id), campos);
@@ -3670,20 +3707,42 @@ const { useState, useEffect, useRef, useContext } = React;
 
             return (
                 <div className="max-w-7xl mx-auto px-4 py-8 md:py-12 animate-fade-in">
-                    <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-8 border-b border-slate-200 dark:border-slate-800 pb-6">
-                        <div className="flex items-center gap-3">
-                            <Icon name="layout-dashboard" className="text-elora-gold w-8 h-8" />
-                            <div><h2 className="text-2xl sm:text-3xl font-serif">Painel de Gestão ERP</h2><p className="text-xs text-slate-400 mt-1">Acesso Exclusivo Administrador</p></div>
+                    <div className="flex items-center justify-between gap-3 mb-6 sm:mb-8 border-b border-slate-200 dark:border-slate-800 pb-4 sm:pb-6">
+                        <div className="flex items-center gap-3 min-w-0">
+                            <span className="w-10 h-10 sm:w-12 sm:h-12 rounded-xl bg-elora-gold/10 flex items-center justify-center shrink-0"><Icon name={(ABAS_ADMIN.find(x => x[0] === aba) || ABAS_ADMIN[0])[2]} className="text-elora-gold w-5 h-5 sm:w-6 sm:h-6" /></span>
+                            <div className="min-w-0">
+                                <p className="text-[10px] text-slate-400 uppercase tracking-[0.2em] font-semibold">Painel de Gestão</p>
+                                <h2 className="text-2xl sm:text-3xl font-serif truncate">{(ABAS_ADMIN.find(x => x[0] === aba) || ABAS_ADMIN[0])[1]}</h2>
+                            </div>
                         </div>
-                        <button onClick={logout} className="flex items-center gap-2 text-red-500 hover:text-red-700 text-xs font-semibold uppercase tracking-widest transition-colors"><Icon name="log-out" className="w-4 h-4" /> Sair do Painel</button>
+                        <button type="button" onClick={() => setMenuAberto(true)} aria-label="Abrir o menu do painel" aria-expanded={menuAberto} className={`flex items-center gap-2 px-3 sm:px-4 py-2.5 rounded-lg border ${darkMode ? 'border-slate-700 bg-slate-900' : 'border-slate-200 bg-white'} shadow-sm hover:border-elora-gold transition-colors shrink-0`}>
+                            <Icon name="menu" className="w-5 h-5" /><span className="text-xs font-bold uppercase tracking-widest hidden sm:inline">Menu</span>
+                        </button>
                     </div>
-                    <div className="flex border-b border-slate-200 dark:border-slate-800 mb-8 overflow-x-auto">
-                        {[['resumo', 'Resumo', 'bar-chart-3'], ['pedidos', 'Pedidos', 'package'], ['produtos', 'Catálogo', 'flask-conical'], ['banners', 'Banners', 'image'], ['cupons', 'Cupons', 'ticket'], ['crediario', 'Crediário', 'calendar-check'], ['config', 'Configurações', 'settings']].map(([k, t, ic]) => (
-                            <button key={k} onClick={() => setAba(k)} className={`px-4 sm:px-6 py-3 text-xs font-bold uppercase tracking-widest transition-colors whitespace-nowrap flex items-center gap-2 ${aba === k ? 'border-b-2 border-elora-gold text-elora-gold' : 'text-slate-400 hover:text-slate-600 dark:hover:text-slate-200'}`}><Icon name={ic} className="w-4 h-4" /> {t}</button>
-                        ))}
-                    </div>
+                    {menuAberto && ReactDOM.createPortal(
+                        <div className="fixed inset-0 z-[160]" role="dialog" aria-label="Menu do painel">
+                            <div className="absolute inset-0 bg-black/40 animate-fade-in" onClick={() => setMenuAberto(false)}></div>
+                            <nav className={`absolute right-0 top-0 h-full w-[82%] max-w-xs ${darkMode ? 'bg-slate-900 text-white' : 'bg-white text-slate-900'} shadow-2xl flex flex-col animate-fade-in`}>
+                                <div className="flex items-center justify-between px-5 pt-[max(env(safe-area-inset-top),20px)] pb-4 border-b border-slate-100 dark:border-slate-800">
+                                    <div><p className="text-[10px] text-slate-400 uppercase tracking-[0.2em] font-semibold">Painel de Gestão</p><p className="font-serif text-lg">Elora Parfums</p></div>
+                                    <button type="button" onClick={() => setMenuAberto(false)} aria-label="Fechar o menu" className="w-9 h-9 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center"><Icon name="x" className="w-5 h-5" /></button>
+                                </div>
+                                <div className="flex-1 overflow-y-auto py-2">
+                                    {ABAS_ADMIN.map(([k, l, ic]) => (
+                                        <button key={k} type="button" onClick={() => { setAba(k); setMenuAberto(false); window.scrollTo(0, 0); }} className={`w-full flex items-center gap-3 px-5 py-3.5 text-sm font-semibold transition-colors ${aba === k ? 'text-elora-gold bg-elora-gold/10 border-r-4 border-elora-gold' : 'hover:bg-slate-50 dark:hover:bg-slate-800'}`}>
+                                            <Icon name={ic} className="w-5 h-5" /> {l}
+                                        </button>
+                                    ))}
+                                </div>
+                                <div className="border-t border-slate-100 dark:border-slate-800 p-4 pb-[max(env(safe-area-inset-bottom),16px)]">
+                                    <button type="button" onClick={() => { setMenuAberto(false); logout(); }} className="w-full flex items-center gap-3 px-1 py-2 text-red-500 text-xs font-bold uppercase tracking-widest"><Icon name="log-out" className="w-4 h-4" /> Sair do painel</button>
+                                </div>
+                            </nav>
+                        </div>,
+                        document.body
+                    )}
 
-                    {aba === 'resumo' && <AdminResumo pedidos={pedidosAll} produtos={produtos} darkMode={darkMode} carregando={carregandoPedidos} irPedidos={() => { setAba('pedidos'); setFiltroStatus('Pago'); }} />}
+                    {aba === 'resumo' && <AdminResumo pedidos={pedidosAll} produtos={produtos} darkMode={darkMode} carregando={carregandoPedidos} irPedidos={() => { setAba('pedidos'); setFiltroStatus('Para enviar'); }} />}
                     {aba === 'cupons' && <AdminCupons darkMode={darkMode} />}
                     {aba === 'crediario' && <AdminCrediario darkMode={darkMode} />}
                     {aba === 'banners' && <AdminBanners produtos={produtos} darkMode={darkMode} recarregarBanners={recarregarBanners} />}
@@ -3783,30 +3842,33 @@ const { useState, useEffect, useRef, useContext } = React;
                                 </div>
                             )}
                             <div className="flex flex-wrap gap-2 mb-6">
-                                {['Todos', ...STATUS_PEDIDO].map(s => {
-                                    const n = s === 'Todos' ? pedidosAll.length : pedidosAll.filter(p => p.status === s).length;
-                                    return <button key={s} onClick={() => setFiltroStatus(s)} className={`px-4 py-2 rounded-full text-[10px] font-bold uppercase tracking-widest border transition-colors ${filtroStatus === s ? 'bg-elora-gold border-elora-gold text-white' : 'border-slate-200 dark:border-slate-700 text-slate-500'}`}>{s} ({n})</button>;
+                                {['Para enviar', 'Todos', ...STATUS_PEDIDO].map(s => {
+                                    const n = pedidosAll.filter(p => passaFiltro(p, s)).length;
+                                    return <button key={s} onClick={() => setFiltroStatus(s)} className={`px-4 py-2 rounded-full text-[10px] font-bold uppercase tracking-widest border transition-colors ${filtroStatus === s ? 'bg-elora-gold border-elora-gold text-white' : 'border-slate-200 dark:border-slate-700 text-slate-500'}`}>{rotuloStatus(s)} ({n})</button>;
                                 })}
                             </div>
-                            {pedidosAll.filter(p => filtroStatus === 'Todos' || p.status === filtroStatus).length === 0 ? (
+                            {pedidosAll.filter(p => passaFiltro(p, filtroStatus)).length === 0 ? (
                                 <p className="text-center text-slate-500 py-16 text-sm">Nenhum pedido aqui.</p>
                             ) : (
                                 <div className="space-y-4">
-                                    {pedidosAll.filter(p => filtroStatus === 'Todos' || p.status === filtroStatus).map(p => {
+                                    {pedidosAll.filter(p => passaFiltro(p, filtroStatus)).map(p => {
                                         const c = p.cliente || {};
                                         const tel = (c.telefone || '').replace(/\D/g, '');
+                                        const aberto = pedidoAberto === p.id;
+                                        const nItens = (p.itens || []).reduce((s, i) => s + (parseInt(i.qtd) || 1), 0);
                                         return (
-                                            <div key={p.id} className={`${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-100'} border rounded-xl shadow-md p-5 sm:p-6`}>
-                                                <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
-                                                    <div>
-                                                        <p className="font-bold text-sm tracking-wider">{p.order_nsu}</p>
-                                                        <p className="text-[10px] text-slate-400">{formatarData(p.dataCriacao)}</p>
-                                                    </div>
+                                            <div key={p.id} className={`${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-100'} border rounded-xl shadow-md p-4 sm:p-6`}>
+                                                <div className={`flex flex-wrap items-start justify-between gap-3 ${aberto ? 'mb-4' : ''}`}>
+                                                    <button type="button" onClick={() => setPedidoAberto(aberto ? null : p.id)} className="text-left flex-1 min-w-[160px]" aria-expanded={aberto}>
+                                                        <p className="font-bold text-sm tracking-wider flex items-center gap-1.5">{p.order_nsu} <Icon name={aberto ? 'chevron-up' : 'chevron-down'} className="w-4 h-4 text-slate-400" /></p>
+                                                        <p className="text-[11px] text-slate-500 mt-0.5">{c.nome || '—'} · {nItens} {nItens === 1 ? 'item' : 'itens'} · <strong className="text-slate-700 dark:text-slate-200">{brl(Number(p.valorTotal) || 0)}</strong></p>
+                                                        <p className="text-[10px] text-slate-400">{formatarData(p.dataCriacao)}{p.freteTipo ? ` · ${p.freteTipo}` : ''}</p>
+                                                    </button>
                                                     <select value={p.status || 'Aguardando Pagamento'} onChange={e => atualizarPedido(p.id, { status: e.target.value })} className={`text-[11px] font-bold uppercase tracking-wider px-3 py-2 rounded-md border-0 cursor-pointer ${STATUS_CORES[p.status] || STATUS_CORES['Aguardando Pagamento']}`}>
-                                                        {STATUS_PEDIDO.map(s => <option key={s} value={s}>{s}</option>)}
+                                                        {STATUS_PEDIDO.map(s => <option key={s} value={s}>{rotuloStatus(s)}</option>)}
                                                     </select>
                                                 </div>
-                                                <div className="grid grid-cols-1 md:grid-cols-3 gap-5 text-xs">
+                                                {aberto && <div className="grid grid-cols-1 md:grid-cols-3 gap-5 text-xs animate-fade-in">
                                                     <div className="space-y-1 text-slate-600 dark:text-slate-300">
                                                         <p className="text-[10px] text-slate-400 uppercase tracking-widest font-semibold mb-1">Cliente</p>
                                                         <p className="font-semibold">{c.nome}</p>
@@ -3837,7 +3899,7 @@ const { useState, useEffect, useRef, useContext } = React;
                                                             )}
                                                         </div>
                                                     </div>
-                                                </div>
+                                                </div>}
                                             </div>
                                         );
                                     })}
@@ -4138,7 +4200,7 @@ const { useState, useEffect, useRef, useContext } = React;
                 <div className={`min-h-screen font-sans flex flex-col transition-colors duration-300 ${darkMode ? 'bg-slate-950 text-slate-100 dark' : 'bg-[#FDFBF7] text-slate-900'}`}>
                     
                     <PromoTicker />
-                    <WhatsAppButton />
+                    {!['checkout', 'admin'].includes(view) && !produtoSelecionado && <WhatsAppButton />}
 
                     <header className={`${darkMode ? 'bg-elora-darkbg border-slate-800' : 'bg-white/95 border-slate-200'} backdrop-blur-md border-b py-3 sm:py-4 md:py-6 sticky top-0 z-40 shadow-sm transition-colors`}>
                         <div className="max-w-7xl w-full mx-auto px-4 flex justify-between items-center relative">
@@ -4217,6 +4279,7 @@ const { useState, useEffect, useRef, useContext } = React;
                         {view === 'store' && (
                             <div className="animate-fade-in">
                                 <HeroCarrossel banners={banners} onQuiz={() => setQuizOpen(true)} onClicarBanner={clicarBanner} />
+                                <FaixaEloraCred onSaibaMais={() => { if (user) { setView('account'); window.scrollTo(0, 0); } else { setAuthNotice('Crie sua conta para ver seu limite do EloraCred.'); setAuthModalOpen(true); } }} logado={!!user} />
 
                                 <section id="catalogo" className="max-w-7xl mx-auto px-4 py-12 sm:py-20 scroll-mt-24">
                                     <div className="mb-12 flex flex-col items-center">
@@ -4260,7 +4323,7 @@ const { useState, useEffect, useRef, useContext } = React;
                                             <button onClick={() => {setTermoBusca(''); setFiltroAtivo('Todos');}} className="mt-4 text-elora-gold font-bold text-xs uppercase tracking-widest hover:underline">Limpar Filtros</button>
                                         </div>
                                     ) : (
-                                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 sm:gap-8">
+                                        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-8">
                                             {produtosFiltrados.map((produto) => (
                                                 <ProductCard 
                                                     key={produto.id} 
@@ -4280,7 +4343,7 @@ const { useState, useEffect, useRef, useContext } = React;
                         )}
                     </main>
 
-                    <Rodape darkMode={darkMode} setDarkMode={setDarkMode} irPara={irPara} irPagina={irPagina} />
+                    {view !== 'admin' && <Rodape darkMode={darkMode} setDarkMode={setDarkMode} irPara={irPara} irPagina={irPagina} />}
                     <AvisoCookies irPagina={irPagina} darkMode={darkMode} />
 
                     <CartSidebar isOpen={cartOpen} onClose={() => setCartOpen(false)} cart={cart} removeFromCart={removeFromCart} alterarQtd={alterarQtd} onCheckout={iniciarCheckout} darkMode={darkMode} />
