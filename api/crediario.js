@@ -345,6 +345,40 @@ const ACOES = {
     return { valor: c.valores.entrada, imagem: qr.encodedImage ? `data:image/png;base64,${qr.encodedImage}` : null, copiaecola: qr.payload || '', expira: qr.expirationDate || null, link: e.link || null };
   },
 
+  // Parcela no PIX: QR Code e copia e cola dentro do site
+  async 'pix-parcela'({ uid, body }) {
+    const { ref, c } = await carregarDoCliente(body.id, uid);
+    if (c.status !== 'Ativo') throw erro(409, 'Este crediário não tem parcelas em aberto.');
+    const n = parseInt(body.n);
+    const idx = (c.parcelas || []).findIndex(p => p.n === n);
+    if (idx < 0 || c.parcelas[idx].status === 'paga') throw erro(409, 'Esta parcela já está paga.');
+    const anterior = c.parcelas.find(p => p.n < n && p.status !== 'paga');
+    if (anterior) throw erro(409, `Pague antes a ${anterior.n}ª parcela.`);
+    const at = valorAtualizado(c.parcelas[idx]);
+    if (!asaasAtivo()) {
+      const order_nsu = nsuParcela(ref.id, n);
+      const url = await criarLinkPagamento({ order_nsu, cliente: c.cliente, itens: [{ descricao: `Elora: ${n}ª parcela do crediário ${c.codigo}`, valor: at.valor }] });
+      return { link: url, valor: at.valor };
+    }
+    // Reaproveita a cobrança PIX de hoje se o valor não mudou (multa/juros mudam o valor a cada dia de atraso)
+    const hoje = new Date(Date.now() - 3 * 3600 * 1000).toISOString().slice(0, 10);
+    let cob = c.parcelas[idx].cobranca;
+    let qr = null;
+    if (cob && cob.asaasId && cob.pix && cob.valor === at.valor && cob.dia === hoje) {
+      try { qr = await pixQrCodeAsaas(cob.asaasId); } catch (e) { qr = null; }
+    }
+    if (!qr) {
+      const order_nsu = nsuParcela(ref.id, n);
+      const desc = `Elora: ${n}ª parcela do crediário ${c.codigo}` + (at.atraso ? ` (com ${at.atraso} dia(s) de atraso)` : '');
+      const r = await criarCobrancaAsaas({ referencia: order_nsu, valor: at.valor, forma: 'PIX', cliente: c.cliente, descricao: desc });
+      cob = { order_nsu, asaasId: r.id, link: r.url || null, pix: true, valor: at.valor, multa: at.multa, juros: at.juros, dia: hoje, em: agora() };
+      const parcelas = c.parcelas.map((p, i) => i === idx ? { ...p, cobranca: cob } : p);
+      await ref.update({ parcelas });
+      qr = await pixQrCodeAsaas(cob.asaasId);
+    }
+    return { valor: at.valor, multa: at.multa, juros: at.juros, atraso: at.atraso, order_nsu: cob.order_nsu, imagem: qr.encodedImage ? `data:image/png;base64,${qr.encodedImage}` : null, copiaecola: qr.payload || '' };
+  },
+
   // Notificações no aparelho (Web Push)
   async 'push-chave'() {
     const k = chavesVapid();
