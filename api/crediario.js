@@ -5,13 +5,14 @@ import { db, adminAuth, SITE_URL } from './_firebaseAdmin.js';
 import { recalcularPedido } from './_pedido.js';
 import { criarLinkPagamento, verificarPagamento } from './_infinite.js';
 import { lerConfig } from './_cupons.js';
-import { asaasAtivo, pagamentosPorReferencia, STATUS_PAGO_ASAAS } from './_asaas.js';
+import { asaasAtivo, pagamentosPorReferencia, STATUS_PAGO_ASAAS, criarCobrancaAsaas, pixQrCodeAsaas } from './_asaas.js';
+import { avisarCliente, chavesVapid, idInscricao, emailConfigurado } from './_avisoCliente.js';
 import { processarPagamentoAsaas } from './webhook-asaas.js';
 import { notificarTexto, notificarVenda } from './_notificar.js';
 import {
   arred, brl, ehAdmin, lerConfigCrediario, cpfValido, idade, calcularPlano, gerarVencimentos,
   valorAtualizado, diasAtraso, textoContrato, hashTexto, nsuEntrada, nsuParcela, nsuRestante,
-  paraCliente, efetivarVenda, lerNsu, registrarPagamentoCrediario
+  paraCliente, efetivarVenda, lerNsu, registrarPagamentoCrediario, limitesPrimeiroVencimento, primeiroVencimentoValido
 } from './_crediario.js';
 
 const RENDAS = ['Até R$ 1.500', 'De R$ 1.500 a R$ 3.000', 'De R$ 3.000 a R$ 6.000', 'Acima de R$ 6.000'];
@@ -22,6 +23,7 @@ const normalizar = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '
 
 const novoCodigo = () => String(1000 + Math.floor(Math.random() * 9000));
 const TIPOS_FOTO = ['frente', 'verso', 'selfie'];
+const DOCUMENTOS = { rg: 'RG (identidade)', cnh: 'CNH (carteira de motorista)' };
 // Fotos são enviadas antes da entrada; depois, só se a loja pedir novas fotos
 const podeEnviarFotos = (c) => {
   const st = c.identidade && c.identidade.status;
@@ -32,6 +34,15 @@ const NOVENTA_DIAS = 90 * 86400000;
 async function marcarFotosParaApagar(id) {
   const apagarApos = new Date(Date.now() + NOVENTA_DIAS).toISOString();
   for (const t of TIPOS_FOTO) await db.collection('crediario_fotos').doc(`${id}_${t}`).update({ apagarApos }).catch(() => {});
+}
+
+// Cobrança PIX da entrada na Asaas, já com o QR Code
+async function criarPixEntrada(c) {
+  const r = await criarCobrancaAsaas({
+    referencia: c.entrada.order_nsu, valor: c.valores.entrada, forma: 'PIX', cliente: c.cliente,
+    descricao: `Elora: entrada do crediário ${c.codigo} (pedido ${c.pedidoNsu})`
+  });
+  return { asaasId: r.id, link: r.url || null, criadaEm: agora() };
 }
 
 function erro(status, msg) { const e = new Error(msg); e.status = status; e.erro = msg; return e; }
@@ -73,9 +84,9 @@ async function carregarDoCliente(id, uid) {
   return r;
 }
 
-// Recalcula os vencimentos a partir de hoje enquanto o contrato não foi aceito
-function contratoAtual(c, cfg) {
-  const venc = gerarVencimentos(c.parcelas.length);
+// Recalcula os vencimentos (a partir da data escolhida pelo cliente) enquanto o contrato não foi aceito
+function contratoAtual(c, cfg, primeiro) {
+  const venc = gerarVencimentos(c.parcelas.length, primeiro);
   const parcelas = c.parcelas.map((p, i) => ({ ...p, vencimento: venc[i] }));
   const cc = { ...c, parcelas };
   const texto = textoContrato(cc, cfg);
@@ -160,10 +171,11 @@ const ACOES = {
     const { c } = await carregarDoCliente(body.id, uid);
     if (c.status === 'Aprovado') {
       const cfg = await lerConfigCrediario();
-      const { texto, hash, parcelas } = contratoAtual(c, cfg);
-      return { texto, hash, parcelas };
+      const primeiro = primeiroVencimentoValido(body.primeiroVencimento) ? body.primeiroVencimento : limitesPrimeiroVencimento().padrao;
+      const { texto, hash, parcelas } = contratoAtual(c, cfg, primeiro);
+      return { texto, hash, parcelas, primeiroVencimento: primeiro, limites: limitesPrimeiroVencimento() };
     }
-    if (c.contrato && c.contrato.texto) return { texto: c.contrato.texto, hash: c.contrato.hash, aceitoEm: c.contrato.aceitoEm };
+    if (c.contrato && c.contrato.texto) return { texto: c.contrato.texto, hash: c.contrato.hash, aceitoEm: c.contrato.aceitoEm, assinatura: c.contrato.assinatura || null, nome: c.contrato.nomeDigitado || '' };
     throw erro(409, 'O contrato fica disponível depois da aprovação.');
   },
 
@@ -171,17 +183,26 @@ const ACOES = {
     const { ref, c } = await carregarDoCliente(body.id, uid);
     if (c.status !== 'Aprovado') throw erro(409, 'Este contrato não está aguardando aceite.');
     if (normalizar(body.nome) !== normalizar(c.cliente.nome)) throw erro(400, 'Digite seu nome completo exatamente como está no contrato.');
+    if (!primeiroVencimentoValido(body.primeiroVencimento)) throw erro(400, 'Escolha a data da 1ª parcela (até 30 dias a partir de hoje).');
+    const assinatura = String(body.assinatura || '');
+    if (!/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(assinatura) || assinatura.length < 1500) throw erro(400, 'Faça sua assinatura com o dedo no quadro.');
+    if (assinatura.length > 400000) throw erro(413, 'Assinatura muito grande. Limpe e assine de novo.');
     const cfg = await lerConfigCrediario();
-    const { texto, hash, parcelas } = contratoAtual(c, cfg);
-    if (body.hash !== hash) throw erro(409, 'O contrato foi atualizado. Leia de novo antes de aceitar.');
+    const { texto, hash, parcelas } = contratoAtual(c, cfg, body.primeiroVencimento);
+    if (body.hash !== hash) throw erro(409, 'O contrato foi atualizado. Leia de novo antes de assinar.');
     const ip = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || (req.socket && req.socket.remoteAddress) || '';
     await ref.update({
       status: 'Ativo', parcelas,
-      contrato: { texto, hash, aceitoEm: agora(), ip, navegador: String(req.headers['user-agent'] || '').slice(0, 300), nomeDigitado: String(body.nome).slice(0, 200) },
-      historico: [...(c.historico || []), { em: agora(), o: 'Contrato aceito pelo cliente' }]
+      contrato: {
+        texto, hash, aceitoEm: agora(), ip, navegador: String(req.headers['user-agent'] || '').slice(0, 300), nomeDigitado: String(body.nome).slice(0, 200),
+        assinatura, hashAssinatura: hashTexto(texto + '|' + assinatura), primeiroVencimento: body.primeiroVencimento
+      },
+      historico: [...(c.historico || []), { em: agora(), o: `Contrato assinado pelo cliente (1ª parcela em ${body.primeiroVencimento.split('-').reverse().join('/')})` }]
     });
     const pedidoPago = await efetivarVenda(c.pedidoId, { metodo: 'crediario', crediarioId: ref.id, valorPago: c.valores.total, entrada: c.valores.entrada, parcelas: c.valores.nParcelas });
     if (pedidoPago) await notificarVenda(pedidoPago, { metodo: `Crediário (entrada ${brl(c.valores.entrada)} + ${c.valores.nParcelas}x)`, parcelas: c.valores.nParcelas, valorPago: c.valores.total }).catch(() => {});
+    const lista = parcelas.map(p => `${p.n}ª parcela: ${brl(p.valor)} em ${p.vencimento.split('-').reverse().join('/')}`).join('\n');
+    await avisarCliente(c, { titulo: 'Contrato assinado', texto: `Tudo certo com o crediário ${c.codigo}! Seu perfume já foi para separação.\n\nSuas parcelas:\n${lista}\n\nVocê recebe um lembrete antes de cada vencimento.`, tag: `crd-${ref.id}` });
     return { ok: true };
   },
 
@@ -258,10 +279,17 @@ const ACOES = {
       if (!f.exists) throw erro(400, 'Envie as três fotos: frente, verso e selfie.');
     }
     const tentativas = (parseInt(c.identidade.tentativas) || 0) + 1;
-    const identidade = { ...c.identidade, status: 'enviada', enviadoEm: agora(), tentativas, motivo: null };
+    const documento = DOCUMENTOS[body.documento] ? body.documento : (c.identidade.documento || null);
+    const identidade = { ...c.identidade, status: 'enviada', enviadoEm: agora(), tentativas, motivo: null, documento };
     const historico = [...(c.historico || []), { em: agora(), o: `Fotos de identidade enviadas (${tentativas}ª vez)` }];
     // Primeiro envio: libera o pagamento da entrada. A conferência das fotos acontece depois que a entrada for paga.
     if (c.status === 'Aguardando fotos') {
+      if (asaasAtivo()) {
+        // Entrada só por PIX, com QR Code e copia e cola mostrados dentro do site
+        const pix = await criarPixEntrada(c);
+        await ref.update({ status: 'Aguardando entrada', entrada: { ...c.entrada, ...pix }, identidade, historico });
+        return { ok: true, pix: true };
+      }
       const url = await criarLinkPagamento({
         order_nsu: c.entrada.order_nsu, cliente: c.cliente,
         itens: [{ descricao: `Elora: entrada do crediário ${c.codigo} (pedido ${c.pedidoNsu})`, valor: c.valores.entrada }]
@@ -272,6 +300,48 @@ const ACOES = {
     await ref.update({ identidade, historico });
     await notificarTexto(`📸 *Fotos para conferir* — crediário ${c.codigo}\nCliente: ${c.cliente.nome}\n\nConfira no painel → Crediário (prometemos resposta em até 10 minutos).`, `Fotos para conferir ${c.codigo}`);
     return { ok: true };
+  },
+
+  // QR Code e copia e cola do PIX da entrada
+  async 'pix-entrada'({ uid, body }) {
+    const { ref, c } = await carregarDoCliente(body.id, uid);
+    if (c.status !== 'Aguardando entrada') throw erro(409, 'Este crediário não está aguardando a entrada.');
+    if (!asaasAtivo()) return { link: c.entrada && c.entrada.link };
+    let e = c.entrada || {};
+    if (!e.asaasId) { e = { ...e, ...(await criarPixEntrada(c)) }; await ref.update({ entrada: e }); }
+    let qr = null;
+    try { qr = await pixQrCodeAsaas(e.asaasId); }
+    catch (err) {
+      // Cobrança antiga removida ou vencida: cria outra
+      e = { ...e, ...(await criarPixEntrada(c)) }; await ref.update({ entrada: e });
+      qr = await pixQrCodeAsaas(e.asaasId);
+    }
+    return { valor: c.valores.entrada, imagem: qr.encodedImage ? `data:image/png;base64,${qr.encodedImage}` : null, copiaecola: qr.payload || '', expira: qr.expirationDate || null, link: e.link || null };
+  },
+
+  // Notificações no aparelho (Web Push)
+  async 'push-chave'() {
+    const k = chavesVapid();
+    return { chave: k ? k.publica : null, email: emailConfigurado() };
+  },
+  async 'push-inscrever'({ uid, body }) {
+    const s = body.inscricao || {};
+    if (!s.endpoint || !/^https:\/\//.test(s.endpoint) || !s.keys || !s.keys.p256dh || !s.keys.auth) throw erro(400, 'Inscrição inválida.');
+    const inscricao = { endpoint: String(s.endpoint).slice(0, 1000), keys: { p256dh: String(s.keys.p256dh).slice(0, 200), auth: String(s.keys.auth).slice(0, 100) } };
+    await db.collection('push_inscricoes').doc(idInscricao(inscricao.endpoint)).set({ uid, inscricao, em: agora(), navegador: String(body.navegador || '').slice(0, 200) });
+    return { ok: true };
+  },
+  async 'push-cancelar'({ uid, body }) {
+    if (body.endpoint) {
+      const ref = db.collection('push_inscricoes').doc(idInscricao(body.endpoint));
+      const s = await ref.get();
+      if (s.exists && s.data().uid === uid) await ref.delete();
+    }
+    return { ok: true };
+  },
+  async 'push-teste'({ uid }) {
+    const r = await avisarCliente({ uid, cliente: { email: null } }, { titulo: 'Avisos ativados', texto: 'Pronto! Você vai receber aqui as novidades do seu crediário.', tag: 'teste' });
+    return { ok: true, push: r.push };
   },
 
   // ===== ADMIN =====
@@ -306,7 +376,7 @@ const ACOES = {
       const anos = c.cadastro && c.cadastro.nascimento ? idade(c.cadastro.nascimento) : null;
       const atrasadas = (c.parcelas || []).filter(p => p.status !== 'paga' && p.vencimento && diasAtraso(p.vencimento) > 0);
       return {
-        id: d.id, ...c, contrato: c.contrato ? { aceitoEm: c.contrato.aceitoEm, ip: c.contrato.ip, hash: c.contrato.hash } : null,
+        id: d.id, ...c, contrato: c.contrato ? { aceitoEm: c.contrato.aceitoEm, ip: c.contrato.ip, hash: c.contrato.hash, assinatura: c.contrato.assinatura || null, nomeDigitado: c.contrato.nomeDigitado || '', primeiroVencimento: c.contrato.primeiroVencimento || null } : null,
         parcelas: (c.parcelas || []).map(p => ({ ...p, atraso: p.status === 'paga' || !p.vencimento ? 0 : diasAtraso(p.vencimento), atualizado: p.status === 'paga' || !p.vencimento ? null : valorAtualizado(p) })),
         maiorAtraso: atrasadas.reduce((m, p) => Math.max(m, diasAtraso(p.vencimento)), 0),
         checagens: {
@@ -349,6 +419,13 @@ const ACOES = {
     if (typeof body.obs === 'string') m.obsInterna = body.obs.slice(0, 2000);
     if (h.length) m.historico = [...(c.historico || []), ...h.map(o => ({ em: agora(), o }))];
     await ref.update(m);
+    if (m.identidade && m.identidade.status === 'reenviar') {
+      await avisarCliente(c, { titulo: 'Precisamos de novas fotos', texto: `Para continuar o crediário ${c.codigo}, envie as fotos de novo.\n\nO que corrigir: ${m.identidade.motivo}`, botao: 'Enviar novas fotos', tag: `crd-${body.id}` });
+    } else if (m.identidade && m.identidade.status === 'aprovada') {
+      await avisarCliente(c, { titulo: 'Fotos aprovadas', texto: `Suas fotos do crediário ${c.codigo} foram aprovadas. Agora estamos analisando o crédito e avisamos você assim que terminar.`, tag: `crd-${body.id}` });
+    } else if (m.identidade && m.identidade.status === 'reprovada') {
+      await avisarCliente(c, { titulo: 'Não confirmamos sua identidade', texto: `Não conseguimos confirmar sua identidade pelas fotos do crediário ${c.codigo}. Fale com a gente pelo WhatsApp para resolver.`, tag: `crd-${body.id}` });
+    }
     return { ok: true };
   },
 
@@ -372,11 +449,13 @@ const ACOES = {
       const venc = gerarVencimentos(n);
       parcelas.forEach((p, i) => { p.vencimento = venc[i]; });
       await ref.update({ status: 'Aprovado', aprovadoEm: agora(), parcelas, 'valores.nParcelas': n, historico: [...(c.historico || []), { em: agora(), o: `Aprovado (${n}x)` }] });
-      return { ok: true };
+      const aviso = await avisarCliente(c, { titulo: 'Crediário aprovado!', texto: `Boa notícia: o crediário ${c.codigo} foi aprovado em ${n}x de ${brl(parcelas[0].valor)}.\n\nPara o perfume ir para separação, escolha a data da 1ª parcela e assine o contrato em Minha Conta.`, botao: 'Assinar o contrato', tag: `crd-${body.id}` });
+      return { ok: true, aviso };
     }
     if (body.decisao === 'recusar') {
       await ref.update({ status: 'Recusado', recusa: { em: agora(), motivoInterno: String(body.motivo || '').slice(0, 500) }, historico: [...(c.historico || []), { em: agora(), o: 'Recusado' }] });
-      return { ok: true };
+      const aviso = await avisarCliente(c, { titulo: 'Resposta do seu crediário', texto: `Não conseguimos aprovar o crediário ${c.codigo} desta vez. Sua entrada de ${brl(c.valores.entrada)} está guardada: você pode terminar a compra no cartão ou PIX com a entrada abatida, ou receber a entrada de volta.`, botao: 'Escolher como seguir', tag: `crd-${body.id}` });
+      return { ok: true, aviso };
     }
     throw erro(400, 'Decisão inválida.');
   },
