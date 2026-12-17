@@ -3,7 +3,7 @@
 // O horizonte (cúpulas e minaretes) se desenha em ouro -> as janelas acendem -> poeira dourada sobe
 // das torres e forma "ELORA" -> PARFUMS -> reflexo de luz -> a loja aparece.
 // Tudo em vetor/código (nítido em qualquer tela). Sem som; começa sozinha (~6,5 s).
-// Aparece sempre que a pessoa entra no site ou atualiza a página. Para forçar (testes): eloraparfums.vercel.app/?intro=1  (só a versão em código: ?intro=codigo)
+// Aparece só no PRIMEIRO acesso de cada aparelho (fica marcado no navegador). Para forçar (testes): eloraparfums.vercel.app/?intro=1  (só a versão em código: ?intro=codigo)
 (function () {
   var params = new URLSearchParams(location.search);
   var forcar = params.get('intro') === '1' || params.get('intro') === 'codigo';
@@ -13,7 +13,10 @@
     if (params.get('pedido') || params.get('order_nsu')) return;
     if (/^#(trocas|privacidade|termos)$/.test(location.hash)) return;
     if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (params.get('crediario')) return;
+    try { if (localStorage.getItem('elora_abertura_vista')) return; } catch (e) {}
   }
+  try { localStorage.setItem('elora_abertura_vista', String(Date.now())); } catch (e) {}
 
   var OURO = '#D4AF37', OURO_CLARO = '#F7E7B0';
 

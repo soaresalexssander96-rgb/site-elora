@@ -1121,7 +1121,7 @@ const { useState, useEffect, useRef, useContext } = React;
             );
         }
 
-        function Checkout({ cart, user, voltarParaLoja, darkMode }) {
+        function Checkout({ cart, user, voltarParaLoja, darkMode, irParaCrediario }) {
             const cfg = useContext(ConfigLoja);
             const [loading, setLoading] = useState(false);
             const [endereco, setEndereco] = useState({ cep: '', rua: '', numero: '', complemento: '', bairro: '', cidade: '', uf: '' });
@@ -1354,7 +1354,7 @@ const { useState, useEffect, useRef, useContext } = React;
                             pedidoId, nParcelas: nParc, nascimento: cred.nascimento, renda: cred.renda,
                             autorizaConsulta: cred.autoriza, aceitaCondicoes: cred.aceita, teste: crediarioEmTeste()
                         });
-                        if (d.id) { window.location.href = '/?crediario=1&novo=1'; return; }
+                        if (d.id) { if (irParaCrediario) { irParaCrediario(); return; } window.location.href = '/?crediario=1&novo=1'; return; }
                         setAviso('Não foi possível iniciar o crediário. Tente novamente.');
                     } catch (e) {
                         setAviso(e.message);
@@ -2114,23 +2114,26 @@ const { useState, useEffect, useRef, useContext } = React;
             );
         }
 
-        // ===== PIX DA ENTRADA DENTRO DO SITE =====
-        function PixEntrada({ c, onPago }) {
+        // ===== PAGAMENTO NO PIX DENTRO DO SITE (entrada e parcelas) =====
+        // carregar(): busca { imagem, copiaecola, valor, order_nsu?, link? } no servidor
+        function PixPagamento({ titulo, valor, nsu, carregar, onPago, aviso }) {
             const [pix, setPix] = useState(null);
             const [erro, setErro] = useState('');
             const [copiado, setCopiado] = useState(false);
             const [verificando, setVerificando] = useState(false);
-            const carregar = async () => {
+            const buscar = async () => {
                 setErro('');
-                try { setPix(await chamarCrediario('pix-entrada', { id: c.id })); }
+                try { setPix(await carregar()); }
                 catch (e) { setErro(e.message); }
             };
-            useEffect(() => { carregar(); }, [c.id]);
+            useEffect(() => { buscar(); }, []);
+            const ref = (pix && pix.order_nsu) || nsu;
             const conferir = async (manual) => {
+                if (!ref) return false;
                 if (manual) setVerificando(true);
                 try {
-                    const r = await chamarCrediario('confirmar-pagamento', { order_nsu: c.entradaNsu });
-                    if (r.resultado === 'entrada' || r.resultado === 'já processado') { await onPago(); return true; }
+                    const r = await chamarCrediario('confirmar-pagamento', { order_nsu: ref });
+                    if (['entrada', 'parcela', 'já processado'].includes(r.resultado)) { await onPago(); return true; }
                     if (manual) setErro('Ainda não recebemos o PIX. Se você acabou de pagar, espere alguns segundos: a confirmação chega sozinha.');
                 } catch (e) { if (manual) setErro(e.message); }
                 finally { if (manual) setVerificando(false); }
@@ -2138,36 +2141,45 @@ const { useState, useEffect, useRef, useContext } = React;
             };
             // Confere sozinho a cada 6 segundos enquanto a tela está aberta (até 20 minutos)
             useEffect(() => {
-                if (!c.entradaNsu) return;
+                if (!ref) return;
                 let n = 0;
                 const t = setInterval(() => { if (document.hidden) return; if (++n > 200) return clearInterval(t); conferir(false); }, 6000);
                 return () => clearInterval(t);
-            }, [c.entradaNsu]);
+            }, [ref]);
             const copiar = async () => {
                 try { await navigator.clipboard.writeText(pix.copiaecola); }
                 catch (e) { const ta = document.createElement('textarea'); ta.value = pix.copiaecola; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); }
                 setCopiado(true); setTimeout(() => setCopiado(false), 2500);
             };
-            if (pix && !pix.imagem && pix.link) return <a href={pix.link} className="inline-block bg-elora-gold text-white px-6 py-3 text-xs font-bold uppercase tracking-widest rounded-md">Pagar entrada</a>;
+            if (pix && !pix.imagem && pix.link) return <a href={pix.link} className="inline-block bg-elora-gold text-white px-6 py-3 text-xs font-bold uppercase tracking-widest rounded-md">Pagar {brl(pix.valor || valor)}</a>;
             return (
-                <div className="space-y-4">
-                    <p className="text-sm text-slate-600 dark:text-slate-300"><strong>Fotos recebidas!</strong> Agora pague a entrada no PIX. Assim que cair, conferimos suas fotos e analisamos o crédito.</p>
+                <div className="space-y-3">
                     <div className="border border-slate-200 dark:border-slate-700 rounded-xl p-4 sm:p-5 text-center">
-                        <p className="text-[10px] text-slate-400 uppercase tracking-widest font-semibold">Entrada no PIX</p>
-                        <p className="font-serif text-3xl text-elora-gold mt-1">{brl(c.valores.entrada)}</p>
+                        <p className="text-[10px] text-slate-400 uppercase tracking-widest font-semibold">{titulo}</p>
+                        <p className="font-serif text-3xl text-elora-gold mt-1">{brl((pix && pix.valor) || valor)}</p>
+                        {pix && pix.atraso > 0 && <p className="text-[11px] text-red-500 mt-1">Inclui multa de {brl(pix.multa)} e juros de {brl(pix.juros)} ({pix.atraso} dia(s) de atraso)</p>}
                         {!pix && !erro && <div className="h-56 flex items-center justify-center"><Icon name="loader-2" className="w-7 h-7 animate-spin text-elora-gold" /></div>}
                         {pix && pix.imagem && (
                             <>
                                 <img src={pix.imagem} alt="QR Code do PIX" className="w-52 h-52 mx-auto my-4 rounded-lg bg-white p-2" />
                                 <button type="button" onClick={copiar} className="w-full bg-elora-gold text-white py-3.5 text-xs font-bold uppercase tracking-widest rounded-md flex items-center justify-center gap-2"><Icon name={copiado ? 'check' : 'copy'} className="w-4 h-4" /> {copiado ? 'Código copiado!' : 'Copiar código PIX'}</button>
                                 <p className="text-[11px] text-slate-500 mt-3 text-left leading-relaxed">No celular: toque em <strong>Copiar código PIX</strong>, abra o app do seu banco, escolha <strong>PIX copia e cola</strong> e cole o código. No computador: leia o QR Code com o app do banco.</p>
-                                <p className="text-[11px] text-slate-500 mt-2 text-left">O PIX precisa sair de uma conta no seu nome ({c.identidade && c.identidade.documento ? 'mesmo CPF do documento' : 'mesmo CPF do cadastro'}).</p>
+                                {aviso && <p className="text-[11px] text-slate-500 mt-2 text-left">{aviso}</p>}
                             </>
                         )}
-                        <div className="flex items-center justify-center gap-2 text-xs text-slate-500 mt-4"><span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span> Aguardando o pagamento... esta tela atualiza sozinha</div>
+                        {pix && pix.imagem && <div className="flex items-center justify-center gap-2 text-xs text-slate-500 mt-4"><span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span> Aguardando o pagamento... esta tela atualiza sozinha</div>}
                     </div>
-                    {erro && <p role="alert" className="text-sm text-red-700 dark:text-red-400 bg-red-50 dark:bg-red-900/20 rounded-md p-3">{erro} {!pix && <button type="button" onClick={carregar} className="underline font-semibold ml-1">Tentar de novo</button>}</p>}
-                    <button type="button" onClick={() => conferir(true)} disabled={verificando} className="text-xs font-semibold text-elora-gold disabled:opacity-60">{verificando ? 'Verificando...' : 'Já paguei'}</button>
+                    {erro && <p role="alert" className="text-sm text-red-700 dark:text-red-400 bg-red-50 dark:bg-red-900/20 rounded-md p-3">{erro} {!pix && <button type="button" onClick={buscar} className="underline font-semibold ml-1">Tentar de novo</button>}</p>}
+                    {pix && pix.imagem && <button type="button" onClick={() => conferir(true)} disabled={verificando} className="text-xs font-semibold text-elora-gold disabled:opacity-60">{verificando ? 'Verificando...' : 'Já paguei'}</button>}
+                </div>
+            );
+        }
+
+        function PixEntrada({ c, onPago }) {
+            return (
+                <div className="space-y-3">
+                    <p className="text-sm text-slate-600 dark:text-slate-300"><strong>Fotos recebidas!</strong> Agora pague a entrada no PIX. Assim que cair, conferimos suas fotos e analisamos o crédito.</p>
+                    <PixPagamento titulo="Entrada no PIX" valor={c.valores.entrada} nsu={c.entradaNsu} carregar={() => chamarCrediario('pix-entrada', { id: c.id })} onPago={onPago} aviso="O PIX precisa sair de uma conta no seu nome (mesmo CPF do cadastro)." />
                     <p className="text-[11px] text-slate-400">Sem pagamento em 24h, o pedido é cancelado.</p>
                 </div>
             );
@@ -2416,6 +2428,7 @@ const { useState, useEffect, useRef, useContext } = React;
             const [lista, setLista] = useState(null);
             const [ocupado, setOcupado] = useState('');
             const [novidade, setNovidade] = useState(null);
+            const [pagando, setPagando] = useState(null);
             const anteriores = useRef(null);
             const MSG_STATUS = {
                 'Em análise': ['Entrada recebida', 'Agora conferimos suas fotos e analisamos o crédito.'],
@@ -2554,19 +2567,22 @@ const { useState, useEffect, useRef, useContext } = React;
                                                 const at = p.atualizado;
                                                 const atrasada = at && at.atraso > 0;
                                                 return (
-                                                    <div key={p.n} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm">
+                                                    <div key={p.n} className="py-3">
+                                                    <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
                                                         <div><p className="font-semibold">{p.n}ª parcela</p><p className={`text-xs ${atrasada ? 'text-red-500 font-semibold' : 'text-slate-400'}`}>{p.status === 'paga' ? `Paga em ${dataBR(p.pagaEm)}` : atrasada ? `Venceu em ${dataBR(p.vencimento)} · ${at.atraso} dia(s) de atraso` : `Vence em ${dataBR(p.vencimento)}`}</p></div>
                                                         <div className="flex items-center gap-3">
                                                             <span className="font-semibold">{brl(p.status === 'paga' ? (p.valorPago || p.valor) : (at ? at.valor : p.valor))}</span>
                                                             {p.status === 'paga' ? <Icon name="check-circle-2" className="w-5 h-5 text-emerald-500" /> : (proxima && proxima.n === p.n && c.status === 'Ativo') ? (
-                                                                <button onClick={() => abrirLink('pagar-parcela', { id: c.id, n: p.n }, 'parc-' + c.id)} disabled={ocupado === 'parc-' + c.id} className="bg-elora-gold text-white px-4 py-2 text-[11px] font-bold uppercase tracking-widest rounded-md hover:bg-slate-900 disabled:opacity-60">{ocupado === 'parc-' + c.id ? '...' : 'Pagar'}</button>
+                                                                <button onClick={() => setPagando(pagando === `${c.id}-${p.n}` ? null : `${c.id}-${p.n}`)} className="bg-elora-gold text-white px-4 py-2 text-[11px] font-bold uppercase tracking-widest rounded-md hover:bg-slate-900">{pagando === `${c.id}-${p.n}` ? 'Fechar' : 'Pagar no PIX'}</button>
                                                             ) : <span className="text-[10px] text-slate-400 uppercase tracking-wider">em aberto</span>}
                                                         </div>
+                                                    </div>
+                                                    {pagando === `${c.id}-${p.n}` && <div className="mt-3 animate-fade-in"><PixPagamento titulo={`${p.n}ª parcela no PIX`} valor={at ? at.valor : p.valor} carregar={() => chamarCrediario('pix-parcela', { id: c.id, n: p.n })} onPago={async () => { setPagando(null); setNovidade({ titulo: 'Parcela paga!', texto: `Recebemos o pagamento da ${p.n}ª parcela. Obrigado!` }); await carregar(); }} /></div>}
                                                     </div>
                                                 );
                                             })}
                                             {c.status === 'Quitado' && <p className="pt-3 text-sm text-emerald-600 font-semibold">Crediário quitado. Obrigado! Na próxima compra a aprovação é mais rápida.</p>}
-                                            {c.status === 'Ativo' && <p className="pt-3 text-[11px] text-slate-400">Pague por PIX ou cartão. Atraso: multa de 2% + juros de 1% ao mês. Você pode antecipar parcelas quando quiser.</p>}
+                                            {c.status === 'Ativo' && <p className="pt-3 text-[11px] text-slate-400">Pague cada parcela no PIX, aqui mesmo. Atraso: multa de 2% + juros de 1% ao mês. Você pode antecipar parcelas quando quiser.</p>}
                                             {c.status === 'Ativo' && <div className="pt-3"><AvisosBotao email={email} compacto /></div>}
                                             {c.contratoAceitoEm && <VerContrato c={c} />}
                                         </div>
@@ -4110,7 +4126,7 @@ const { useState, useEffect, useRef, useContext } = React;
                         )}
                         {view.startsWith('legal-') && <PaginaLegal pagina={view.replace('legal-', '')} irPagina={irPagina} voltar={() => irPara('store')} darkMode={darkMode} />}
                         {view === 'pedido-confirmado' && <PedidoConfirmado nsu={pedidoConfirmado} user={user} darkMode={darkMode} irConta={() => irPara('account')} irLoja={() => irPara('store')} />}
-                        {view === 'checkout' && cart.length > 0 && user && <Checkout cart={cart} user={user} voltarParaLoja={() => {setView('store'); setCartOpen(true);}} darkMode={darkMode} />}
+                        {view === 'checkout' && cart.length > 0 && user && <Checkout cart={cart} user={user} voltarParaLoja={() => {setView('store'); setCartOpen(true);}} darkMode={darkMode} irParaCrediario={() => { setCart([]); setDestacarCrediario(true); setView('account'); window.scrollTo(0, 0); }} />}
                         
                         {view === 'favorites' && (!user || user.role !== 'admin') && (
                             <FavoritesPage 
