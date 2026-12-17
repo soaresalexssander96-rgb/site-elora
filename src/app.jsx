@@ -30,7 +30,7 @@ const { useState, useEffect, useRef, useContext } = React;
         };
 
         // Configurações da loja (Painel → Configurações). Valores padrão até carregar do banco.
-        const CREDIARIO_PADRAO = { ativo: false, entradaPct: 30, maxParcelas: 3, valorMinimo: 300, vendedor: 'Elora Parfums', limitePadrao: 300, maxAbertos: 3, acrescimoPct: 0 };
+        const CREDIARIO_PADRAO = { ativo: false, entradaPct: 30, maxParcelas: 6, valorMinimo: 100, vendedor: 'Elora Parfums', limitePadrao: 300, maxAbertos: 3, acrescimoPct: 0, faixaValor: 300, parcelasAbaixo: 3 };
         const CONFIG_PADRAO = { pixDesconto: 5, parcelas: 10, avisosTopo: [], bannerSegundos: 8, crediario: CREDIARIO_PADRAO };
         const ConfigLoja = React.createContext(CONFIG_PADRAO);
         const avisosPadrao = (cfg) => [
@@ -49,15 +49,41 @@ const { useState, useEffect, useRef, useContext } = React;
         const RENDAS_CREDIARIO = ['Até R$ 1.500', 'De R$ 1.500 a R$ 3.000', 'De R$ 3.000 a R$ 6.000', 'Acima de R$ 6.000'];
         // Mesma conta do servidor: entrada arredondada; centavos que sobram vão para a última parcela
         // EloraCred: preço a prazo = preço à vista + acréscimo (%); a entrada sai do total a prazo
-        const simularCrediario = (totalAVista, cr, n) => {
+        // Se o saldo passar do limite disponível, a entrada sobe para cobrir a diferença.
+        const simularCrediario = (totalAVista, cr, n, disponivel = Infinity) => {
             const arr = (v) => Math.round(v * 100) / 100;
+            const dividir = (restante) => { const base = Math.floor((restante / n) * 100) / 100; return Array.from({ length: n }, (_, i) => i < n - 1 ? base : arr(restante - base * (n - 1))); };
             const acrPct = Number(cr.acrescimoPct) || 0;
-            const total = arr(totalAVista * (1 + acrPct / 100));
-            const entrada = arr(total * cr.entradaPct / 100);
-            const restante = arr(total - entrada);
-            const base = Math.floor((restante / n) * 100) / 100;
-            return { total, totalAVista: arr(totalAVista), acrescimo: arr(total - totalAVista), acrescimoPct: acrPct, entrada, restante, parcela: base, ultima: arr(restante - base * (n - 1)) };
+            const total0 = arr(totalAVista * (1 + acrPct / 100));
+            const entradaMinima = arr(total0 * cr.entradaPct / 100);
+            const restante0 = arr(total0 - entradaMinima);
+            const valores0 = dividir(restante0);
+            let total = total0, entrada = entradaMinima, restante = restante0, valores = valores0, entradaAjustada = false;
+            // Saldo acima do limite disponível: a entrada cobre o resto, com a mesma taxa ao mês do plano normal
+            if (Number.isFinite(disponivel) && restante0 > disponivel + 0.009) {
+                const r = taxaMensal(totalAVista, entradaMinima, valores0);
+                restante = arr(Math.max(0, Math.floor(disponivel * 100) / 100));
+                valores = dividir(restante);
+                const principal = valores.reduce((a, v, k) => a + v / Math.pow(1 + r, k + 1), 0);
+                entrada = arr(Math.ceil((totalAVista - principal) * 100) / 100);
+                total = arr(entrada + restante); entradaAjustada = true;
+            }
+            const mes = taxaMensal(totalAVista, entrada, valores);
+            const taxa = { mes: Math.round(mes * 10000) / 100, ano: Math.round((Math.pow(1 + mes, 12) - 1) * 10000) / 100 };
+            return { total, totalAVista: arr(totalAVista), acrescimo: arr(total - totalAVista), acrescimoPct: acrPct, entrada, entradaMinima, entradaAjustada, restante, parcela: valores[0], ultima: valores[n - 1], taxa };
         };
+        // Custo efetivo ao mês (mesma conta do contrato): a taxa que, aplicada ao valor financiado, dá as parcelas
+        const taxaMensal = (totalAVista, entrada, parcelas) => {
+            const financiado = totalAVista - entrada;
+            const soma = parcelas.reduce((a, v) => a + v, 0);
+            if (!(financiado > 0) || soma <= financiado + 0.005) return 0;
+            const vp = (i) => parcelas.reduce((a, v, k) => a + v / Math.pow(1 + i, k + 1), 0);
+            let lo = 0, hi = 1;
+            for (let k = 0; k < 80; k++) { const m = (lo + hi) / 2; if (vp(m) > financiado) lo = m; else hi = m; }
+            return (lo + hi) / 2;
+        };
+        // Até 3x abaixo da faixa (R$ 300); a partir dela, até o máximo configurado (6x)
+        const maxParcelasCred = (valor, cr) => valor < (Number(cr.faixaValor) || 0) ? Math.min(cr.maxParcelas, Number(cr.parcelasAbaixo) || cr.maxParcelas) : cr.maxParcelas;
         const pctBR = (v) => String(Math.round(v * 100) / 100).replace('.', ',');
         const chamarCrediario = async (acao, dados = {}) => {
             const { auth } = await getFb();
@@ -194,11 +220,11 @@ const { useState, useEffect, useRef, useContext } = React;
                         </span>
                     )}
                     {grande && crediarioVisivel(cfg) && v >= cfg.crediario.valorMinimo && (() => {
-                        const cr = cfg.crediario, s = simularCrediario(v, cr, cr.maxParcelas);
+                        const cr = cfg.crediario, nM = maxParcelasCred(v, cr), s = simularCrediario(v, cr, nM);
                         return (
                             <span className="flex items-start gap-1.5 text-sm text-slate-500 dark:text-slate-400">
                                 <Icon name="calendar-check" className="w-5 h-5 text-slate-400" />
-                                <span>ou <strong className="text-slate-700 dark:text-slate-200">{brl(s.entrada)}</strong> de entrada + {cr.maxParcelas}x de <strong className="text-slate-700 dark:text-slate-200">{brl(s.parcela)}</strong> no EloraCred</span>
+                                <span>ou <strong className="text-slate-700 dark:text-slate-200">{brl(s.entrada)}</strong> de entrada + {nM}x de <strong className="text-slate-700 dark:text-slate-200">{brl(s.parcela)}</strong> no EloraCred{s.taxa.mes > 0 ? ` (${pctBR(s.taxa.mes)}% ao mês)` : ''}</span>
                             </span>
                         );
                     })()}
@@ -1187,7 +1213,7 @@ const { useState, useEffect, useRef, useContext } = React;
                             <div className="p-6 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50">
                                 <div className="flex justify-between font-serif text-xl mb-1"><span>Subtotal</span><span className="text-elora-gold">{brl(total)}</span></div>
                                 {cfgLoja.pixDesconto > 0 && <p className="text-xs text-right text-slate-600 dark:text-slate-300 flex items-center justify-end gap-1.5"><IconePix className="w-3.5 h-3.5" /> <strong className="text-[#1f9a8c] dark:text-[#4fd1c1]">{brl(precoPix(total, cfgLoja))}</strong> no PIX</p>}
-                                {crediarioVisivel(cfgLoja) && <p className="text-xs text-right text-slate-500 mt-1">ou no <strong className="text-slate-700 dark:text-slate-200">EloraCred</strong>: entrada + até {cfgLoja.crediario.maxParcelas}x sem juros</p>}
+                                {crediarioVisivel(cfgLoja) && <p className="text-xs text-right text-slate-500 mt-1">ou no <strong className="text-slate-700 dark:text-slate-200">EloraCred</strong>: entrada + até {maxParcelasCred(total, cfgLoja.crediario)}x{(cfgLoja.crediario.acrescimoPct || 0) > 0 ? '' : ' sem juros'}</p>}
                                 <p className="text-[10px] text-slate-500 mb-5 mt-2 text-right">Frete calculado no próximo passo</p>
                                 <button onClick={onCheckout} className="w-full bg-elora-gold text-white py-4 text-xs font-bold uppercase tracking-widest hover:bg-slate-900 transition-colors rounded-md shadow-lg shadow-elora-gold/20">Finalizar Compra</button>
                             </div>
@@ -1232,22 +1258,23 @@ const { useState, useEffect, useRef, useContext } = React;
             const [cred, setCred] = useState({ nascimento: '', renda: '', autoriza: false, aceita: false });
             const [limiteCred, setLimiteCred] = useState(null);
             useEffect(() => { if (mostraCrediario && user) chamarCrediario('limite').then(setLimiteCred).catch(() => {}); }, [mostraCrediario, user && user.uid]);
-            useEffect(() => { setNParc(n => Math.min(Math.max(1, n), cr.maxParcelas)); }, [cr.maxParcelas]);
 
             const descontoCupom = cupomAtivo ? (Number(cupomAtivo.descontoProdutos) || 0) : 0;
             const descontoFrete = (cupomAtivo && cupomAtivo.freteGratis) ? freteValor : 0;
             const totalComFrete = Math.round((totalProdutos - descontoCupom + freteValor - descontoFrete) * 100) / 100;
             const viaCrediario = forma === 'crediario' && mostraCrediario;
             const abaixoMinimo = totalComFrete < cr.valorMinimo;
+            const nMaxCred = maxParcelasCred(totalComFrete, cr);
+            useEffect(() => { setNParc(n => Math.min(Math.max(1, n), nMaxCred)); }, [nMaxCred]);
+            const disponivelCred = limiteCred ? limiteCred.disponivel : Infinity;
             const limiteTotal = limiteCred ? limiteCred.limite : (cr.limitePadrao ?? 300);
-            const saldoCrediario = simularCrediario(totalComFrete, cr, 1).restante;
-            const semLimite = !!limiteCred && (limiteCred.bloqueado || limiteCred.abertos >= limiteCred.maxAbertos || saldoCrediario > limiteCred.disponivel + 0.009);
+            const semLimite = !!limiteCred && (limiteCred.bloqueado || limiteCred.abertos >= limiteCred.maxAbertos || !(limiteCred.disponivel > 0));
             const crediarioIndisponivel = abaixoMinimo || semLimite;
             const motivoCrediario = abaixoMinimo ? `Para compras a partir de ${brl(cr.valorMinimo)}`
                 : !limiteCred ? null
                 : limiteCred.bloqueado ? 'Indisponível para o seu CPF no momento'
                 : limiteCred.abertos >= limiteCred.maxAbertos ? `Você já tem ${limiteCred.abertos} pedidos no EloraCred em andamento`
-                : saldoCrediario > limiteCred.disponivel + 0.009 ? `Esta compra precisa de ${brl(saldoCrediario)} de limite; você tem ${brl(limiteCred.disponivel)}`
+                : !(limiteCred.disponivel > 0) ? 'Seu limite está todo em uso. Quite uma parcela para liberar'
                 : null;
             useEffect(() => { if (forma === 'crediario' && crediarioIndisponivel) setForma(comAsaas ? 'pix' : 'agora'); }, [crediarioIndisponivel]);
             const totalAPagar = forma === 'crediario' && crediarioVisivel(cfg) ? simularCrediario(totalComFrete, cfg.crediario || CREDIARIO_PADRAO, 1).total : comAsaas && forma === 'pix' ? precoPix(totalComFrete, cfg) : totalComFrete;
@@ -1434,7 +1461,7 @@ const { useState, useEffect, useRef, useContext } = React;
                 if (viaCrediario) {
                     try {
                         const d = await chamarCrediario('solicitar', {
-                            pedidoId, nParcelas: nParc, nascimento: cred.nascimento, renda: cred.renda,
+                            pedidoId, nParcelas: nParc, entradaEsperada: simCred.entrada, nascimento: cred.nascimento, renda: cred.renda,
                             autorizaConsulta: cred.autoriza, aceitaCondicoes: cred.aceita, teste: crediarioEmTeste()
                         });
                         if (d.id) { if (irParaCrediario) { irParaCrediario(); return; } window.location.href = '/?crediario=1&novo=1'; return; }
@@ -1492,7 +1519,8 @@ const { useState, useEffect, useRef, useContext } = React;
             const ETAPAS = viaCrediario ? ['Entrega', 'Pagamento', 'Seus dados', 'Revisão'] : ['Entrega', 'Pagamento', 'Revisão'];
             const ehDados = viaCrediario && etapa === 3;
             const ehRevisao = etapa === ETAPAS.length;
-            const simCred = simularCrediario(totalComFrete, cr, nParc);
+            const simCred = simularCrediario(totalComFrete, cr, nParc, disponivelCred);
+            const taxaMin = simularCrediario(totalComFrete, cr, nMaxCred, disponivelCred).taxa;
             const freteEscolhido = freteOpcoes.find(o => o.id === freteId);
             const descontoPix = comAsaas && forma === 'pix' ? Math.round((totalComFrete - totalAPagar) * 100) / 100 : 0;
             const nomeForma = viaCrediario ? 'EloraCred' : forma === 'pix' ? 'PIX' : forma === 'cartao' ? (parcCartao > 1 ? `Cartão em ${parcCartao}x de ${brl(totalComFrete / parcCartao)}` : 'Cartão de crédito à vista') : 'PIX ou cartão (InfinitePay)';
@@ -1666,7 +1694,7 @@ const { useState, useEffect, useRef, useContext } = React;
                                                 <input type="radio" name="forma" disabled={crediarioIndisponivel} checked={forma === 'crediario'} onChange={() => setForma('crediario')} className="mt-1 accent-elora-gold" />
                                                 <span className="flex-1">
                                                     <span className="flex flex-wrap items-center gap-2"><span className="text-sm font-semibold">EloraCred</span><span className="text-[10px] font-bold uppercase tracking-wider bg-emerald-500 text-white px-2 py-0.5 rounded-full">{brl(limiteTotal)} pré-aprovado</span></span>
-                                                    <span className="block text-xs text-slate-500 mt-0.5">{motivoCrediario || ((cr.acrescimoPct || 0) > 0 ? `Entrada + até ${cr.maxParcelas}x, sem cartão de crédito · preço a prazo` : `Entrada + até ${cr.maxParcelas}x sem juros, sem cartão de crédito`)}</span>
+                                                    <span className="block text-xs text-slate-500 mt-0.5">{motivoCrediario || ((cr.acrescimoPct || 0) > 0 ? `Entrada + até ${nMaxCred}x, sem cartão de crédito · a partir de ${pctBR(taxaMin.mes)}% ao mês` : `Entrada + até ${nMaxCred}x sem juros, sem cartão de crédito`)}</span>
                                                     {!crediarioIndisponivel && limiteCred && limiteCred.usado > 0 && <span className="block text-[11px] text-emerald-600 dark:text-emerald-400 mt-0.5">Disponível: {brl(limiteCred.disponivel)}</span>}
                                                 </span>
                                                 <Icon name="calendar-check" className="w-6 h-6 text-slate-400 mt-0.5" />
@@ -1684,23 +1712,30 @@ const { useState, useEffect, useRef, useContext } = React;
                                     )}
 
                                     {viaCrediario && !crediarioIndisponivel && (() => {
-                                        const sim = simularCrediario(totalComFrete, cr, nParc);
+                                        const sim = simCred;
                                         return (
                                             <div className="mt-5 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-lg p-4 animate-fade-in">
-                                                <div className="flex justify-between items-baseline text-sm"><span className="text-slate-500">Entrada agora ({cr.entradaPct}% do total a prazo)</span><strong className="text-lg">{brl(sim.entrada)}</strong></div>
+                                                <div className="flex justify-between items-baseline text-sm"><span className="text-slate-500">Entrada agora no PIX{sim.entradaAjustada ? '' : ` (${cr.entradaPct}%)`}</span><strong className="text-lg">{brl(sim.entrada)}</strong></div>
+                                                {sim.entradaAjustada && (
+                                                    <div className="flex gap-2 items-start mt-2 text-xs bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-md p-2.5">
+                                                        <Icon name="info" className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
+                                                        <span>Sua entrada ficou maior para a compra caber no seu limite disponível de <strong>{brl(limiteCred.disponivel)}</strong>. A entrada normal seria {brl(sim.entradaMinima)} ({cr.entradaPct}%). Com a entrada maior, você parcela menos e o acréscimo também fica menor. Se preferir, pague no PIX ou no cartão.</span>
+                                                    </div>
+                                                )}
                                                 <p className="text-[10px] text-slate-400 uppercase tracking-widest font-semibold mt-4 mb-2">Restante em</p>
                                                 <div className="flex flex-wrap gap-2">
-                                                    {Array.from({ length: cr.maxParcelas }, (_, i) => i + 1).map(k => (
+                                                    {Array.from({ length: nMaxCred }, (_, i) => i + 1).map(k => (
                                                         <button key={k} type="button" onClick={() => setNParc(k)} className={`min-w-[52px] h-11 px-3 rounded-md text-sm font-bold border transition-colors ${nParc === k ? 'bg-elora-gold border-elora-gold text-white' : 'border-slate-300 dark:border-slate-600 hover:border-elora-gold'}`}>{k}x</button>
                                                     ))}
                                                 </div>
+                                                {nMaxCred < cr.maxParcelas && <p className="text-[11px] text-slate-400 mt-2">Compras a partir de {brl(cr.faixaValor)} parcelam em até {cr.maxParcelas}x.</p>}
                                                 <div className="flex justify-between items-baseline mt-4 pt-4 border-t border-dashed border-slate-300 dark:border-slate-600">
                                                     <span className="text-sm">{nParc}x {sim.acrescimo > 0 ? '' : 'sem juros '}de</span>
                                                     <strong className="font-serif text-2xl text-elora-gold">{brl(sim.parcela)}</strong>
                                                 </div>
                                                 {sim.ultima !== sim.parcela && <p className="text-[11px] text-slate-400 text-right">última parcela {brl(sim.ultima)}</p>}
                                                 {sim.acrescimo > 0
-                                                    ? <p className="text-[11px] text-slate-500 mt-1">Preço à vista {brl(sim.totalAVista)} · <strong>total a prazo {brl(sim.total)}</strong> (+{pctBR(sim.acrescimoPct)}%, {brl(sim.acrescimo)})</p>
+                                                    ? <p className="text-[11px] text-slate-500 mt-1"><strong>{pctBR(sim.taxa.mes)}% ao mês</strong> ({pctBR(sim.taxa.ano)}% ao ano) · total a prazo {brl(sim.total)} · à vista {brl(sim.totalAVista)}</p>
                                                     : <p className="text-[11px] text-slate-400 mt-1">Total a prazo {brl(sim.total)} · juros 0% · CET 0%</p>}
                                             </div>
                                         );
@@ -1722,7 +1757,7 @@ const { useState, useEffect, useRef, useContext } = React;
                                             {cupomAtivo && descontoCupom > 0 && <div className="flex justify-between text-emerald-600"><span>Cupom {cupomAtivo.codigo}</span><span>- {brl(descontoCupom)}</span></div>}
                                             {descontoFrete > 0 && <div className="flex justify-between text-emerald-600"><span>Frete grátis ({cupomAtivo.codigo})</span><span>- {brl(descontoFrete)}</span></div>}
                                             {descontoPix > 0 && <div className="flex justify-between text-emerald-600"><span>Desconto no PIX ({cfg.pixDesconto}%)</span><span>- {brl(descontoPix)}</span></div>}
-                                            {viaCrediario && simCred.acrescimo > 0 && <div className="flex justify-between"><span>Acréscimo do preço a prazo ({pctBR(simCred.acrescimoPct)}%)</span><span>+ {brl(simCred.acrescimo)}</span></div>}
+                                            {viaCrediario && simCred.acrescimo > 0 && <div className="flex justify-between"><span>Parcelamento EloraCred ({pctBR(simCred.taxa.mes)}% ao mês)</span><span>+ {brl(simCred.acrescimo)}</span></div>}
                                         </div>
                                         <div className="flex justify-between items-baseline mt-4 pt-4 border-t border-slate-200 dark:border-slate-800">
                                             <span className="font-semibold">Total</span>
@@ -1756,9 +1791,10 @@ const { useState, useEffect, useRef, useContext } = React;
                                         {viaCrediario && (
                                             <div className="mt-3 text-sm bg-slate-50 dark:bg-slate-800/50 rounded-lg p-3 space-y-1.5">
                                                 <div className="flex justify-between"><span className="text-slate-500">Entrada hoje no PIX</span><strong>{brl(simCred.entrada)}</strong></div>
+                                                {simCred.entradaAjustada && <p className="text-[11px] text-amber-600 dark:text-amber-400">Entrada maior para caber no seu limite disponível de {brl(limiteCred.disponivel)}.</p>}
                                                 <div className="flex justify-between"><span className="text-slate-500">Restante</span><strong>{nParc}x de {brl(simCred.parcela)}{simCred.ultima !== simCred.parcela ? ` (última ${brl(simCred.ultima)})` : ''}</strong></div>
                                                 <div className="flex justify-between"><span className="text-slate-500">1ª parcela</span><span>você escolhe a data, até 30 dias</span></div>
-                                                <p className="text-[11px] text-slate-400 pt-1">{simCred.acrescimo > 0 ? `Preço à vista ${brl(simCred.totalAVista)}; no EloraCred ${brl(simCred.total)} (+${pctBR(simCred.acrescimoPct)}%).` : 'Juros 0% · CET 0%.'} Depois de confirmar: fotos do documento → entrada no PIX → análise → contrato.</p>
+                                                <p className="text-[11px] text-slate-400 pt-1">{simCred.acrescimo > 0 ? `Preço à vista ${brl(simCred.totalAVista)}; no EloraCred ${brl(simCred.total)}. Custo efetivo ${pctBR(simCred.taxa.mes)}% ao mês (${pctBR(simCred.taxa.ano)}% ao ano).` : 'Juros 0% · CET 0%.'} Depois de confirmar: fotos do documento → entrada no PIX → análise → contrato.</p>
                                             </div>
                                         )}
                                         {viaCrediario && (
@@ -1779,7 +1815,7 @@ const { useState, useEffect, useRef, useContext } = React;
                                         </div>
                                     </div>
                                     <div className="text-xs text-slate-500 bg-slate-50 dark:bg-slate-800/50 rounded-md p-3 leading-relaxed space-y-1">
-                                        <p><strong className="text-slate-700 dark:text-slate-200">Próximos passos:</strong> 1) você envia 3 fotos: frente e verso do documento (RG ou CNH) e uma selfie segurando o documento; 2) paga a entrada de {brl(simularCrediario(totalComFrete, cr, nParc).entrada)} no PIX, pelo próprio site; 3) conferimos as fotos em até 10 minutos e analisamos seu crédito, e você recebe a resposta por aviso e e-mail; 4) aprovado, você escolhe a data da 1ª parcela (até 30 dias) e assina o contrato com o dedo. Pronto: o perfume vai para separação.</p>
+                                        <p><strong className="text-slate-700 dark:text-slate-200">Próximos passos:</strong> 1) você envia 3 fotos: frente e verso do documento (RG ou CNH) e uma selfie segurando o documento; 2) paga a entrada de {brl(simCred.entrada)} no PIX, pelo próprio site; 3) conferimos as fotos em até 10 minutos e analisamos seu crédito, e você recebe a resposta por aviso e e-mail; 4) aprovado, você escolhe a data da 1ª parcela (até 30 dias) e assina o contrato com o dedo. Pronto: o perfume vai para separação.</p>
                                         <p>Use seus próprios dados: o CPF e o endereço precisam ser seus. Se não for aprovado, você termina no cartão ou no PIX com a entrada abatida, ou recebe a entrada de volta.</p>
                                     </div>
                                     <label className="flex gap-3 text-xs leading-relaxed cursor-pointer"><input type="checkbox" checked={cred.autoriza} onChange={e => setCred({ ...cred, autoriza: e.target.checked })} className="mt-0.5 w-5 h-5 accent-elora-gold shrink-0" /><span>Autorizo a Elora Parfums a consultar meu CPF em birôs de crédito (como Serasa e SPC) e a confirmar minha identidade para analisar este pedido.</span></label>
@@ -2976,7 +3012,7 @@ const { useState, useEffect, useRef, useContext } = React;
             const crAtual = cfgAtual.crediario || CREDIARIO_PADRAO;
             const crediarioAtivoAntes = !!crAtual.ativo;
             const [form, setForm] = useState({ pixDesconto: String(cfgAtual.pixDesconto), parcelas: String(cfgAtual.parcelas), avisos: (cfgAtual.avisosTopo || []).join('\n'), bannerSegundos: String(cfgAtual.bannerSegundos || 8),
-                crAtivo: !!crAtual.ativo, crEntrada: String(crAtual.entradaPct), crParcelas: String(crAtual.maxParcelas), crMinimo: String(crAtual.valorMinimo), crAcrescimo: String(crAtual.acrescimoPct ?? 0), crVendedor: crAtual.vendedor || '', crLimite: String(crAtual.limitePadrao ?? 300), crMaxAbertos: String(crAtual.maxAbertos ?? 3) });
+                crAtivo: !!crAtual.ativo, crEntrada: String(crAtual.entradaPct), crParcelas: String(crAtual.maxParcelas), crMinimo: String(crAtual.valorMinimo), crAcrescimo: String(crAtual.acrescimoPct ?? 0), crVendedor: crAtual.vendedor || '', crLimite: String(crAtual.limitePadrao ?? 300), crMaxAbertos: String(crAtual.maxAbertos ?? 3), crFaixa: String(crAtual.faixaValor ?? 300), crParcAbaixo: String(crAtual.parcelasAbaixo ?? 3) });
             const [salvando, setSalvando] = useState(false);
             const [salvo, setSalvo] = useState(false);
 
@@ -2996,6 +3032,10 @@ const { useState, useEffect, useRef, useContext } = React;
                 const crAcr = Number(String(form.crAcrescimo || '0').replace(',', '.'));
                 if (isNaN(crAcr) || crAcr < 0 || crAcr > 50) return alert('O acréscimo do preço a prazo deve ser entre 0% e 50%.');
                 if (isNaN(crMin) || crMin < 0) return alert('Valor mínimo do crediário inválido.');
+                const crFaixa = Number(String(form.crFaixa || '0').replace(',', '.'));
+                const crParcAb = parseInt(form.crParcAbaixo);
+                if (isNaN(crFaixa) || crFaixa < 0) return alert('Valor da faixa de parcelas inválido.');
+                if (isNaN(crParcAb) || crParcAb < 1 || crParcAb > crPar) return alert(`Parcelas abaixo de ${brl(crFaixa)}: de 1 a ${crPar}.`);
                 const crLim = Number(String(form.crLimite).replace(',', '.'));
                 const crMaxA = parseInt(form.crMaxAbertos);
                 if (isNaN(crLim) || crLim < 0) return alert('Limite pré-aprovado inválido.');
@@ -3005,7 +3045,7 @@ const { useState, useEffect, useRef, useContext } = React;
                 try {
                     const { db, doc, setDoc } = await getFb();
                     await setDoc(doc(db, 'config', 'loja'), {
-                        crediario: { ativo: !!form.crAtivo, entradaPct: crEnt, maxParcelas: crPar, acrescimoPct: crAcr, valorMinimo: crMin, vendedor: String(form.crVendedor || '').trim().slice(0, 200) || CREDIARIO_PADRAO.vendedor, limitePadrao: crLim, maxAbertos: crMaxA },
+                        crediario: { ativo: !!form.crAtivo, entradaPct: crEnt, maxParcelas: crPar, acrescimoPct: crAcr, valorMinimo: crMin, vendedor: String(form.crVendedor || '').trim().slice(0, 200) || CREDIARIO_PADRAO.vendedor, limitePadrao: crLim, maxAbertos: crMaxA, faixaValor: crFaixa, parcelasAbaixo: crParcAb },
                         pixDesconto: pix, parcelas: parc, bannerSegundos: seg,
                         avisosTopo: form.avisos.split('\n').map(s => s.trim()).filter(Boolean).slice(0, 8),
                         atualizadoEm: new Date().toISOString()
@@ -3053,9 +3093,14 @@ const { useState, useEffect, useRef, useContext } = React;
                         </label>
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                             <div><label className={rotulo}>Entrada (%)</label><input type="number" min="10" max="90" step="1" value={form.crEntrada} onChange={e => setForm({ ...form, crEntrada: e.target.value })} className={campo} /></div>
-                            <div><label className={rotulo}>Parcelar em até (vezes)</label><input type="number" min="1" max="12" value={form.crParcelas} onChange={e => setForm({ ...form, crParcelas: e.target.value })} className={campo} /></div>
                             <div><label className={rotulo}>Compra mínima (R$)</label><input type="number" min="0" step="10" value={form.crMinimo} onChange={e => setForm({ ...form, crMinimo: e.target.value })} className={campo} /></div>
+                            <div><label className={rotulo}>Parcelar em até (vezes)</label><input type="number" min="1" max="12" value={form.crParcelas} onChange={e => setForm({ ...form, crParcelas: e.target.value })} className={campo} /><p className="text-[11px] text-slate-400 mt-1">Para compras a partir da faixa abaixo.</p></div>
                         </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                            <div><label className={rotulo}>Faixa de valor (R$)</label><input type="number" min="0" step="10" value={form.crFaixa} onChange={e => setForm({ ...form, crFaixa: e.target.value })} className={campo} /></div>
+                            <div><label className={rotulo}>Abaixo da faixa, parcelar em até (vezes)</label><input type="number" min="1" max="12" value={form.crParcAbaixo} onChange={e => setForm({ ...form, crParcAbaixo: e.target.value })} className={campo} /></div>
+                        </div>
+                        <p className="text-[11px] text-slate-400 -mt-2">Compras abaixo de {brl(Number(form.crFaixa) || 0)} em até {parseInt(form.crParcAbaixo) || 1}x; a partir disso, em até {parseInt(form.crParcelas) || 1}x.</p>
                         <div>
                             <label className={rotulo}>Acréscimo do preço a prazo (%)</label>
                             <div className="flex flex-wrap items-center gap-2">
@@ -3066,7 +3111,7 @@ const { useState, useEffect, useRef, useContext } = React;
                                 <input type="number" min="0" max="50" step="0.5" value={form.crAcrescimo} onChange={e => setForm({ ...form, crAcrescimo: e.target.value })} className={`${campo} w-24`} aria-label="Outro acréscimo (%)" />
                                 <span className="text-sm text-slate-500">%</span>
                             </div>
-                            <p className="text-[11px] text-slate-400 mt-1">O preço no EloraCred fica este percentual acima do preço à vista (PIX e cartão não mudam). A entrada é calculada sobre o total a prazo. O cliente vê o preço à vista, o total a prazo e o custo efetivo antes de comprar.</p>
+                            <p className="text-[11px] text-slate-400 mt-1">O preço no EloraCred fica este percentual acima do preço à vista (PIX e cartão não mudam). A entrada é calculada sobre o total a prazo. Para o cliente, o site mostra o custo como taxa ao mês (o custo efetivo real, que muda com o número de parcelas), além do preço à vista e do total a prazo.</p>
                         </div>
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                             <div><label className={rotulo}>Limite pré-aprovado por cliente (R$)</label><input type="number" min="0" step="50" value={form.crLimite} onChange={e => setForm({ ...form, crLimite: e.target.value })} className={campo} /><p className="text-[11px] text-slate-400 mt-1">Vale para o saldo a prazo em aberto (o que o cliente ainda deve). Dá para mudar por cliente na aba EloraCred.</p></div>
@@ -3077,11 +3122,16 @@ const { useState, useEffect, useRef, useContext } = React;
                             <input value={form.crVendedor} onChange={e => setForm({ ...form, crVendedor: e.target.value })} className={campo} placeholder="Elora Parfums — CNPJ 00.000.000/0001-00 — Rua..., Cidade/UF" />
                             <p className="text-[10px] text-slate-400 mt-1">Aparece no topo de cada contrato. Quando abrir o CNPJ, coloque razão social, CNPJ e endereço aqui.</p>
                         </div>
-                        {(() => { const nP = parseInt(form.crParcelas) || 1; const s = simularCrediario(400, { entradaPct: Number(form.crEntrada) || 30, acrescimoPct: Number(String(form.crAcrescimo || '0').replace(',', '.')) || 0 }, nP); return (
+                        {(() => {
+                            const crPrev = { entradaPct: Number(form.crEntrada) || 30, acrescimoPct: Number(String(form.crAcrescimo || '0').replace(',', '.')) || 0 };
+                            const nP = parseInt(form.crParcelas) || 1, nA = Math.min(nP, parseInt(form.crParcAbaixo) || nP);
+                            const s = simularCrediario(400, crPrev, nP);
+                            return (
                             <div className="text-xs text-slate-500 bg-slate-50 dark:bg-slate-800/50 rounded-md p-3 space-y-0.5">
                                 <p>Prévia num pedido de {brl(400)} à vista:</p>
-                                {s.acrescimo > 0 && <p>Preço no EloraCred: <strong>{brl(s.total)}</strong> (+{pctBR(s.acrescimoPct)}% = {brl(s.acrescimo)} a mais para você)</p>}
+                                {s.acrescimo > 0 && <p>Preço no EloraCred: <strong>{brl(s.total)}</strong> ({brl(s.acrescimo)} a mais para você)</p>}
                                 <p>Entrada de <strong>{brl(s.entrada)}</strong> ({Number(form.crEntrada) || 30}% do total a prazo) + {nP}x de <strong>{brl(s.parcela)}</strong>{s.ultima !== s.parcela ? ` (última ${brl(s.ultima)})` : ''}{s.acrescimo > 0 ? '' : ' sem juros'}.</p>
+                                {s.acrescimo > 0 && <p>O cliente vê: <strong>{Array.from(new Set([nA, nP])).map(k => `${k}x = ${pctBR(simularCrediario(400, crPrev, k).taxa.mes)}% ao mês`).join(' · ')}</strong></p>}
                             </div>
                         ); })()}
                     </div>
@@ -3527,7 +3577,7 @@ const { useState, useEffect, useRef, useContext } = React;
                                                 <div className={sec}>
                                                     <p className={rot}>3. Decisão</p>
                                                     <div className="flex flex-wrap items-center gap-2">
-                                                        <select value={nDecisao} onChange={e => setNDecisao(e.target.value)} className={`${campo} w-auto`}>{Array.from({ length: (cfg.crediario || CREDIARIO_PADRAO).maxParcelas }, (_, i) => i + 1).map(k => <option key={k} value={k}>{k}x de {brl((c.valores.total - c.valores.entrada) / k)}</option>)}</select>
+                                                        <select value={nDecisao} onChange={e => setNDecisao(e.target.value)} className={`${campo} w-auto`}>{Array.from({ length: maxParcelasCred(c.valores.totalAVista ?? c.valores.total, cfg.crediario || CREDIARIO_PADRAO) }, (_, i) => i + 1).map(k => <option key={k} value={k}>{k}x de {brl((c.valores.total - c.valores.entrada) / k)}</option>)}</select>
                                                         <button disabled={ocupado} onClick={async () => { if (!confirm(`Aprovar o crediário de ${c.cliente.nome} em ${nDecisao}x?`)) return; const r = await agir('admin-decidir', { decisao: 'aprovar', nParcelas: nDecisao }); if (r) window.open(wa(c.cliente.telefone, `Boa notícia, ${c.cliente.nome.split(' ')[0]}! Seu EloraCred ${c.codigo} foi aprovado. Para o perfume ir para separação, escolha a data da 1ª parcela e assine o contrato em Minha Conta: ${site}`), '_blank'); }} className={b1}>Aprovar</button>
                                                         <button disabled={ocupado} onClick={async () => { const motivo = prompt('Motivo interno da recusa (o cliente não vê):', ''); if (motivo === null) return; const r = await agir('admin-decidir', { decisao: 'recusar', motivo }); if (r) window.open(wa(c.cliente.telefone, `Olá, ${c.cliente.nome.split(' ')[0]}. Infelizmente não conseguimos aprovar o Crediário ${c.codigo} desta vez. Em Minha Conta você pode terminar a compra no cartão ou PIX com a entrada abatida, ou pedir a devolução da entrada: ${site}`), '_blank'); }} className={bR}>Recusar</button>
                                                     </div>
@@ -4029,7 +4079,9 @@ const { useState, useEffect, useRef, useContext } = React;
                                     vendedor: c.vendedor || CREDIARIO_PADRAO.vendedor,
                                     acrescimoPct: Math.min(50, Math.max(0, Number(c.acrescimoPct ?? 0) || 0)),
                                     limitePadrao: Math.max(0, Number(c.limitePadrao ?? CREDIARIO_PADRAO.limitePadrao) || 0),
-                                    maxAbertos: Math.min(10, Math.max(1, parseInt(c.maxAbertos ?? CREDIARIO_PADRAO.maxAbertos) || CREDIARIO_PADRAO.maxAbertos))
+                                    maxAbertos: Math.min(10, Math.max(1, parseInt(c.maxAbertos ?? CREDIARIO_PADRAO.maxAbertos) || CREDIARIO_PADRAO.maxAbertos)),
+                                    faixaValor: Math.max(0, Number(c.faixaValor ?? CREDIARIO_PADRAO.faixaValor) || 0),
+                                    parcelasAbaixo: Math.min(12, Math.max(1, parseInt(c.parcelasAbaixo ?? CREDIARIO_PADRAO.parcelasAbaixo) || CREDIARIO_PADRAO.parcelasAbaixo))
                                 };
                             })()
                         });

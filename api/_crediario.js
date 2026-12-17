@@ -10,7 +10,7 @@ export const brl = (v) => 'R$ ' + (Number(v) || 0).toFixed(2).replace('.', ',').
 const ADMINS = (process.env.ADMIN_UIDS || 'VDHlilV28AZEcyhCHvw76IR4PmQ2').split(',').map(s => s.trim()).filter(Boolean);
 export const ehAdmin = (uid) => ADMINS.includes(uid);
 
-export const PADRAO = { ativo: false, entradaPct: 30, maxParcelas: 3, valorMinimo: 300, vendedor: 'Elora Parfums', limitePadrao: 300, maxAbertos: 3, acrescimoPct: 0 };
+export const PADRAO = { ativo: false, entradaPct: 30, maxParcelas: 6, valorMinimo: 100, vendedor: 'Elora Parfums', limitePadrao: 300, maxAbertos: 3, acrescimoPct: 0, faixaValor: 300, parcelasAbaixo: 3 };
 
 export async function lerConfigCrediario() {
   try {
@@ -24,7 +24,9 @@ export async function lerConfigCrediario() {
       valorMinimo: Math.max(0, Number(c.valorMinimo ?? PADRAO.valorMinimo) || 0),
       vendedor: String(c.vendedor || PADRAO.vendedor).slice(0, 200),
       limitePadrao: Math.max(0, Number(c.limitePadrao ?? PADRAO.limitePadrao) || 0),
-      maxAbertos: Math.min(10, Math.max(1, parseInt(c.maxAbertos ?? PADRAO.maxAbertos) || PADRAO.maxAbertos))
+      maxAbertos: Math.min(10, Math.max(1, parseInt(c.maxAbertos ?? PADRAO.maxAbertos) || PADRAO.maxAbertos)),
+      faixaValor: Math.max(0, Number(c.faixaValor ?? PADRAO.faixaValor) || 0),
+      parcelasAbaixo: Math.min(12, Math.max(1, parseInt(c.parcelasAbaixo ?? PADRAO.parcelasAbaixo) || PADRAO.parcelasAbaixo))
     };
   } catch (e) { return { ...PADRAO }; }
 }
@@ -45,25 +47,47 @@ export function idade(nascimentoISO) {
   return a;
 }
 
+// Máximo de parcelas pelo valor da compra: abaixo da faixa (ex.: R$ 300) até parcelasAbaixo (ex.: 3x); a partir dela, até maxParcelas (ex.: 6x).
+export function maxParcelasPara(valorAVista, cfg) {
+  const max = cfg.maxParcelas;
+  return valorAVista < (cfg.faixaValor || 0) ? Math.min(max, cfg.parcelasAbaixo || max) : max;
+}
+
 // Entrada e parcelas. Centavos que sobram vão para a última parcela.
 // Preço a prazo do EloraCred: preço à vista + acréscimo (%), e a entrada é calculada sobre o TOTAL A PRAZO.
-export function calcularPlano(totalAVista, entradaPct, n, acrescimoPct = 0) {
-  const total = arred(totalAVista * (1 + (Number(acrescimoPct) || 0) / 100));
-  const entrada = arred(total * entradaPct / 100);
-  const restante = arred(total - entrada);
-  const base = Math.floor((restante / n) * 100) / 100;
-  const valores = Array.from({ length: n }, (_, i) => i < n - 1 ? base : arred(restante - base * (n - 1)));
-  return { total, totalAVista: arred(totalAVista), acrescimo: arred(total - totalAVista), entrada, restante, valores };
+// Se o saldo passar do limite disponível, a entrada sobe para cobrir a diferença (entradaAjustada).
+export function calcularPlano(totalAVista, entradaPct, n, acrescimoPct = 0, disponivel = Infinity) {
+  const dividir = (restante) => { const base = Math.floor((restante / n) * 100) / 100; return Array.from({ length: n }, (_, i) => i < n - 1 ? base : arred(restante - base * (n - 1))); };
+  const total0 = arred(totalAVista * (1 + (Number(acrescimoPct) || 0) / 100));
+  const entradaMinima = arred(total0 * entradaPct / 100);
+  const restante0 = arred(total0 - entradaMinima);
+  const valores0 = dividir(restante0);
+  const base = { totalAVista: arred(totalAVista), entradaMinima };
+  if (!Number.isFinite(disponivel) || restante0 <= disponivel + 0.009) {
+    return { ...base, total: total0, acrescimo: arred(total0 - totalAVista), entrada: entradaMinima, entradaAjustada: false, restante: restante0, valores: valores0 };
+  }
+  // Saldo passa do limite: o saldo vira o limite disponível e a entrada cobre o resto,
+  // mantendo a MESMA taxa ao mês do plano normal (o acréscimo só incide sobre o que é parcelado).
+  const r = taxaMensal(totalAVista, entradaMinima, valores0);
+  const restante = arred(Math.max(0, Math.floor(disponivel * 100) / 100));
+  const valores = dividir(restante);
+  const principal = valores.reduce((s, v, k) => s + v / Math.pow(1 + r, k + 1), 0);
+  const entrada = arred(Math.ceil((totalAVista - principal) * 100) / 100);
+  const total = arred(entrada + restante);
+  return { ...base, total, acrescimo: arred(total - totalAVista), entrada, entradaAjustada: true, restante, valores };
 }
-// Taxa mensal equivalente ao acréscimo (para informar o custo ao cliente, como pede o CDC, art. 52)
-export function taxaEquivalente(totalAVista, entrada, parcelas) {
+function taxaMensal(totalAVista, entrada, parcelas) {
   const financiado = totalAVista - entrada;
   const soma = parcelas.reduce((s, v) => s + v, 0);
-  if (!(financiado > 0) || soma <= financiado + 0.005) return { mes: 0, ano: 0 };
+  if (!(financiado > 0) || soma <= financiado + 0.005) return 0;
   const vp = (i) => parcelas.reduce((s, v, k) => s + v / Math.pow(1 + i, k + 1), 0);
   let lo = 0, hi = 1;
   for (let k = 0; k < 80; k++) { const m = (lo + hi) / 2; if (vp(m) > financiado) lo = m; else hi = m; }
-  const mes = (lo + hi) / 2;
+  return (lo + hi) / 2;
+}
+// Taxa mensal equivalente ao acréscimo (para informar o custo ao cliente, como pede o CDC, art. 52)
+export function taxaEquivalente(totalAVista, entrada, parcelas) {
+  const mes = taxaMensal(totalAVista, entrada, parcelas);
   return { mes: Math.round(mes * 10000) / 100, ano: Math.round((Math.pow(1 + mes, 12) - 1) * 10000) / 100 };
 }
 
@@ -139,7 +163,7 @@ export function textoContrato(c, cfg) {
       const tx = taxaEquivalente(aVista, c.valores.entrada, (c.parcelas || []).map(p => Number(p.valor) || 0));
       const fmtPct = (v) => String(v).replace('.', ',');
       return acr > 0 ? [
-        `2. PREÇO. Preço à vista (PIX ou cartão): ${brl(aVista)}. Preço a prazo no EloraCred: ${brl(c.valores.total)}, já com o acréscimo de ${fmtPct(c.valores.acrescimoPct ?? Math.round(acr / aVista * 10000) / 100)}% (${brl(acr)}) pela venda a prazo (Lei 13.455/2017). Entrada já paga: ${brl(c.valores.entrada)}. Saldo de ${brl(c.valores.restante)} em ${c.valores.nParcelas} parcela(s) mensal(is):`,
+        `2. PREÇO. Preço à vista (PIX ou cartão): ${brl(aVista)}. Preço a prazo no EloraCred: ${brl(c.valores.total)} (Lei 13.455/2017). Entrada já paga: ${brl(c.valores.entrada)}. Saldo de ${brl(c.valores.restante)} em ${c.valores.nParcelas} parcela(s) mensal(is):`,
         parcelas,
         `Total a prazo: ${brl(c.valores.total)}. Diferença entre o preço a prazo e o preço à vista: ${brl(acr)}. Custo efetivo total (CET) equivalente: ${fmtPct(tx.mes)}% ao mês e ${fmtPct(tx.ano)}% ao ano.`
       ] : [

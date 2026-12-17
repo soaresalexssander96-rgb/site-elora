@@ -11,7 +11,7 @@ import { agenteAtivo, emSegundoPlano, rodarAgente, aprovarCredito } from './_age
 import { processarPagamentoAsaas } from './webhook-asaas.js';
 import { notificarTexto, notificarVenda } from './_notificar.js';
 import {
-  arred, brl, ehAdmin, lerConfigCrediario, cpfValido, idade, calcularPlano, gerarVencimentos,
+  arred, brl, ehAdmin, lerConfigCrediario, cpfValido, idade, calcularPlano, maxParcelasPara, gerarVencimentos,
   valorAtualizado, diasAtraso, textoContrato, hashTexto, nsuEntrada, nsuParcela, nsuRestante,
   paraCliente, efetivarVenda, lerNsu, registrarPagamentoCrediario, limitesPrimeiroVencimento, primeiroVencimentoValido,
   calcularLimite
@@ -145,14 +145,19 @@ const ACOES = {
     const of = await recalcularPedido(pedidoRef, pedido, uid);
     if (of.valorTotal < cfg.valorMinimo) throw erro(400, `O EloraCred vale para compras a partir de ${brl(cfg.valorMinimo)}.`);
 
-    // Limite pré-aprovado (saldo a prazo) e número máximo de crediários ao mesmo tempo
-    const lim = await calcularLimite(cpf, cfg, docs);
-    const planoPrevio = calcularPlano(of.valorTotal, cfg.entradaPct, n, cfg.acrescimoPct);
-    const saldoNovo = planoPrevio.restante;
-    if (lim.abertos >= lim.maxAbertos) throw erro(409, `Você já tem ${lim.abertos} compras no EloraCred em andamento, o máximo permitido. Quite uma delas para abrir outra.`);
-    if (saldoNovo > lim.disponivel + 0.009) throw erro(409, `Esta compra precisa de ${brl(saldoNovo)} de limite e você tem ${brl(lim.disponivel)} disponível (limite de ${brl(lim.limite)}). Diminua o valor, escolha outro produto ou pague no cartão ou PIX.`, { limite: lim });
+    const maxN = maxParcelasPara(of.valorTotal, cfg);
+    if (n > maxN) throw erro(400, `Para compras abaixo de ${brl(cfg.faixaValor)}, o EloraCred é em até ${maxN}x.`);
 
-    const plano = calcularPlano(of.valorTotal, cfg.entradaPct, n, cfg.acrescimoPct);
+    // Limite pré-aprovado (saldo a prazo) e número máximo de crediários ao mesmo tempo.
+    // Se o saldo passar do disponível, a entrada sobe para cobrir a diferença (o cliente vê isso antes de confirmar).
+    const lim = await calcularLimite(cpf, cfg, docs);
+    if (lim.abertos >= lim.maxAbertos) throw erro(409, `Você já tem ${lim.abertos} compras no EloraCred em andamento, o máximo permitido. Quite uma delas para abrir outra.`);
+    if (!(lim.disponivel > 0)) throw erro(409, `Seu limite do EloraCred está todo em uso (limite de ${brl(lim.limite)}). Quite uma parcela para liberar limite ou pague no cartão ou PIX.`, { limite: lim });
+    const plano = calcularPlano(of.valorTotal, cfg.entradaPct, n, cfg.acrescimoPct, lim.disponivel);
+    if (plano.restante > lim.disponivel + 0.009) throw erro(409, `Esta compra passa do seu limite disponível de ${brl(lim.disponivel)}.`, { limite: lim });
+    if (plano.entradaAjustada && body.entradaEsperada != null && Math.abs(Number(body.entradaEsperada) - plano.entrada) > 0.009) {
+      throw erro(409, `Seu limite disponível mudou: a entrada agora é de ${brl(plano.entrada)}. Confira e confirme de novo.`, { limite: lim });
+    }
     const cliente = { ...of.cliente, nome: p.nome || of.cliente.nome, email: p.email || of.cliente.email, telefone: p.telefone || of.cliente.telefone, cpf };
     const ref = db.collection('crediarios').doc();
     const codigo = 'CR' + Date.now().toString(36).toUpperCase().slice(-6);
@@ -165,7 +170,7 @@ const ACOES = {
       cliente, itens: of.itens,
       cadastro: { nascimento: nasc, renda: body.renda },
       consentimentos: { consultaCredito: true, condicoes: true, em: agora() },
-      valores: { total: plano.total, totalAVista: plano.totalAVista, acrescimoPct: cfg.acrescimoPct, acrescimo: plano.acrescimo, frete: arred(of.valorFrete - of.descontoFrete), descontos: arred(of.descontoCupom + of.descontoFrete), entrada: plano.entrada, restante: plano.restante, nParcelas: n, entradaPct: cfg.entradaPct },
+      valores: { total: plano.total, totalAVista: plano.totalAVista, acrescimoPct: cfg.acrescimoPct, acrescimo: plano.acrescimo, frete: arred(of.valorFrete - of.descontoFrete), descontos: arred(of.descontoCupom + of.descontoFrete), entrada: plano.entrada, restante: plano.restante, nParcelas: n, entradaPct: cfg.entradaPct, entradaAjustada: plano.entradaAjustada, entradaMinima: plano.entradaMinima },
       parcelas: plano.valores.map((v, i) => ({ n: i + 1, valor: v, vencimento: null, status: 'aberta' })),
       entrada: { order_nsu, link: null, pago: false },
       identidade: { status: 'pendente', codigo: novoCodigo(), tentativas: 0 },
@@ -523,7 +528,7 @@ const ACOES = {
       if (body.nParcelas) {
         const cfg = await lerConfigCrediario();
         n = parseInt(body.nParcelas);
-        if (!(n >= 1 && n <= cfg.maxParcelas)) throw erro(400, 'Número de parcelas inválido.');
+        if (!(n >= 1 && n <= maxParcelasPara(c.valores.totalAVista ?? c.valores.total, cfg))) throw erro(400, 'Número de parcelas inválido.');
       }
       // A entrada já foi paga; só o saldo é redividido
       const restante = arred(c.valores.total - c.valores.entrada);
