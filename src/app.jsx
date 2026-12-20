@@ -1,4 +1,4 @@
-const { useState, useEffect, useRef, useContext } = React;
+const { useState, useEffect, useRef, useContext, useMemo } = React;
 
         const Icon = ({ name, className, traco }) => {
             const ref = useRef(null);
@@ -673,7 +673,7 @@ const { useState, useEffect, useRef, useContext } = React;
             );
         }
 
-        function ProductCard({ produto, onClick, onAddToCart, onBuyNow, darkMode, isFav, onToggleFav }) {
+        function ProductCard({ produto, onClick, onAddToCart, onBuyNow, darkMode, isFav, onToggleFav, vitrine }) {
             const [imgIndex, setImgIndex] = useState(0);
             
             const imagens = (produto.imagens && produto.imagens.filter(Boolean).length > 0) 
@@ -697,7 +697,7 @@ const { useState, useEffect, useRef, useContext } = React;
             };
 
             return (
-                <div className={`group flex flex-col ${darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-100'} border shadow-lg hover:shadow-2xl transition-all duration-500 p-2.5 sm:p-5 rounded-xl relative`}>
+                <div className={`group flex flex-col ${vitrine ? 'bg-white/[0.03] border-white/10 hover:border-elora-gold/40' : darkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-100'} border shadow-lg hover:shadow-2xl transition-all duration-500 p-2.5 sm:p-5 rounded-xl relative`}>
                     <div className="absolute top-4 right-4 sm:top-6 sm:right-6 z-30 flex flex-col gap-2 opacity-100 lg:opacity-0 group-hover:opacity-100 transition-opacity">
                         <button onClick={toggleFav} aria-label={isFav ? 'Tirar dos favoritos' : 'Salvar nos favoritos'} className="bg-white/90 dark:bg-slate-800/90 p-2 rounded-full shadow hover:scale-110 transition-transform">
                             <Icon name="heart" className={`w-4 h-4 ${isFav ? 'fill-red-500 text-red-500' : 'text-slate-400'}`} />
@@ -707,15 +707,16 @@ const { useState, useEffect, useRef, useContext } = React;
                         </button>
                     </div>
 
-                    <div className="relative aspect-[4/5] bg-slate-50 dark:bg-slate-800 overflow-hidden flex items-center justify-center sm:p-4 mb-3 sm:mb-5 rounded-md cursor-pointer group/img" onClick={() => onClick(produto)}>
-                        <div className="absolute top-2 left-2 sm:top-3 sm:left-3 z-20 flex flex-col gap-1.5 items-start">
+                    <div className={`relative overflow-hidden flex items-center justify-center cursor-pointer group/img ${vitrine ? 'aspect-[3/4] rounded-t-[999px] rounded-b-md bg-[#1b150c] ring-1 ring-elora-gold/40 shadow-[inset_0_-30px_40px_rgba(0,0,0,.45)] mb-0' : 'aspect-[4/5] bg-slate-50 dark:bg-slate-800 sm:p-4 mb-3 sm:mb-5 rounded-md'}`} onClick={() => onClick(produto)}>
+                        {vitrine && <div className="absolute inset-0 z-10 pointer-events-none bg-[radial-gradient(ellipse_at_50%_0%,rgba(255,196,120,.32),transparent_62%)]"></div>}
+                        <div className={vitrine ? 'absolute bottom-2 left-1/2 -translate-x-1/2 z-20 flex gap-1.5 items-center whitespace-nowrap' : 'absolute top-2 left-2 sm:top-3 sm:left-3 z-20 flex flex-col gap-1.5 items-start'}>
                             {produto.categoria && <span className="bg-elora-gold text-white text-[8px] font-bold uppercase tracking-widest px-2 py-1 rounded-sm shadow-sm">{produto.categoria}</span>}
                             {produto.familia && <span className="hidden sm:inline bg-slate-900/80 backdrop-blur-sm text-slate-100 text-[8px] font-bold uppercase tracking-widest px-2 py-1 rounded-sm shadow-sm">{produto.familia}</span>}
                             {esgotado && <span className="bg-red-600 text-white text-[8px] font-bold uppercase tracking-widest px-2 py-1 rounded-sm shadow-sm">Esgotado</span>}
                         </div>
-                        {descontoPct(produto) > 0 && !esgotado && <span className="absolute bottom-3 left-3 z-20 bg-red-600 text-white text-[10px] font-bold tracking-wider px-2.5 py-1 rounded-full shadow-md">{descontoPct(produto)}% OFF</span>}
+                        {descontoPct(produto) > 0 && !esgotado && <span className={`absolute ${vitrine ? 'top-[18%] left-1/2 -translate-x-1/2' : 'bottom-3 left-3'} z-20 bg-red-600 text-white text-[10px] font-bold tracking-wider px-2.5 py-1 rounded-full shadow-md`}>{descontoPct(produto)}% OFF</span>}
                         
-                        <img src={currentImg} loading="lazy" decoding="async" className="w-full h-full object-cover group-hover/img:scale-110 transition-transform duration-700 rounded-md shadow-sm" alt={produto.nome} />
+                        <img src={currentImg} loading="lazy" decoding="async" className={`w-full h-full object-cover group-hover/img:scale-110 transition-transform duration-700 shadow-sm ${vitrine ? '' : 'rounded-md'}`} alt={produto.nome} />
                         
                         {imagens.length > 1 && (
                             <React.Fragment>
@@ -732,6 +733,7 @@ const { useState, useEffect, useRef, useContext } = React;
                         </div>
                     </div>
                     
+                    {vitrine && <div className="h-px mx-1 mb-3 sm:mb-5 bg-gradient-to-r from-transparent via-elora-gold/80 to-transparent shadow-[0_2px_12px_rgba(201,162,77,.6)]"></div>}
                     <div className="text-center mt-auto flex flex-col items-center z-20 relative">
                         <span className="text-elora-gold text-[10px] font-bold uppercase tracking-widest mb-1 block">{produto.marca}</span>
                         <h3 className="text-[15px] sm:text-lg font-serif mb-1 hover:text-elora-gold transition-colors cursor-pointer leading-tight" onClick={() => onClick(produto)}>{produto.nome}</h3>
@@ -3209,9 +3211,121 @@ const { useState, useEffect, useRef, useContext } = React;
             return 'No ar';
         };
 
-        function HeroCarrossel({ banners, onQuiz, onClicarBanner, logado, onEloraCred }) {
+        // ===== VITRINE: fotos exclusivas da Elora no banner =====
+        // busca: grupos de palavras; o slide aparece só se o perfume estiver no catálogo e com estoque
+        const VITRINE_FOTOS = [
+            { foto: './vitrine/asad-bourbon.jpg', busca: ['asad bourbon'], tom: '120,60,30' },
+            { foto: './vitrine/fakhar-rose.jpg', busca: ['fakhar rose', 'fakar rose', 'fakhar women', 'fakhar feminino'], tom: '200,150,110' },
+            { foto: './vitrine/sabah-al-ward.jpg', busca: ['sabah al ward', 'sabah alward'], tom: '150,20,50' },
+            { foto: './vitrine/royal-amber.jpg', busca: ['royal amber'], tom: '200,140,40' },
+            { foto: './vitrine/fakhar-black.jpg', busca: ['fakhar black', 'fakar black', 'fakhar men', 'fakhar masculino'], tom: '120,130,150' },
+            { foto: './vitrine/afeef.jpg', busca: ['afeef', 'affef', 'afef'], tom: '190,150,90' },
+            { foto: './vitrine/club-de-nuit.jpg', busca: ['club de nuit intense', 'club de nuit man', 'club de nuit'], tom: '90,100,130' },
+            { foto: './vitrine/ameerat-al-arab.jpg', busca: ['ameerat', 'amirat'], tom: '210,40,110' },
+            { foto: './vitrine/montblanc-signature.jpg', busca: ['montblanc signature', 'signature'], tom: '220,190,120' }
+        ];
+        const acharProduto = (produtos, buscas) => {
+            for (const b of buscas) {
+                const palavras = semAcento(b).split(' ');
+                const p = produtos.find(x => { const alvo = semAcento(`${x.nome} ${x.marca}`); return palavras.every(w => alvo.includes(w)); });
+                if (p) return p;
+            }
+            return null;
+        };
+        const notasResumo = (p) => [p.notasTopo, p.notasCoracao, p.notasFundo].filter(Boolean).join(', ').split(',').map(t => t.trim()).filter(Boolean).slice(0, 4).join(' · ');
+
+        // Aparece quando entra na tela (uma vez)
+        function useNaTela(limite = 0.2) {
+            const ref = useRef(null);
+            const [visto, setVisto] = useState(false);
+            useEffect(() => {
+                if (visto || !ref.current) return;
+                if (!('IntersectionObserver' in window)) { setVisto(true); return; }
+                const ob = new IntersectionObserver((es) => { if (es.some(e => e.isIntersecting)) { setVisto(true); ob.disconnect(); } }, { threshold: limite });
+                ob.observe(ref.current);
+                return () => ob.disconnect();
+            }, [visto]);
+            return [ref, visto];
+        }
+
+        function SlideVitrine({ item, produto, ativo, onVer }) {
+            const cfg = useContext(ConfigLoja);
+            const preco = Number(produto.preco) || 0;
+            const antigo = Number(produto.precoAntigo) || 0;
+            const notas = notasResumo(produto);
+            return (
+                <div className="relative w-full h-full flex-shrink-0 overflow-hidden bg-[#070b16]" aria-hidden={!ativo}>
+                    <div className="absolute inset-0 sm:left-auto sm:w-[60%] overflow-hidden">
+                        <img src={item.foto} alt={`${produto.marca} ${produto.nome}`} loading="lazy" decoding="async" className={`w-full h-full object-cover transition-transform ease-out ${ativo ? 'scale-110 duration-[9000ms]' : 'scale-100 duration-700'}`} />
+                    </div>
+                    <div className="absolute inset-0 bg-gradient-to-t from-[#070b16] via-[#070b16]/60 to-transparent sm:bg-gradient-to-r sm:from-[#070b16] sm:from-40% sm:via-[#070b16]/70 sm:via-55% sm:to-transparent"></div>
+                    <div className="absolute inset-0 pointer-events-none" style={{ background: `radial-gradient(ellipse at 30% 90%, rgba(${item.tom},.35), transparent 60%)` }}></div>
+                    <div className="relative z-10 h-full max-w-7xl mx-auto px-6 sm:px-12 flex flex-col justify-end sm:justify-center pb-12 sm:pb-0">
+                        <div className={`max-w-md transition-all duration-700 delay-200 ${ativo ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-6'}`}>
+                            <p className="text-elora-gold text-[10px] sm:text-xs font-bold uppercase tracking-[0.3em]">{produto.marca}{produto.categoria ? ` · ${produto.categoria}` : ''}</p>
+                            <h2 className="font-serif text-4xl sm:text-7xl text-white leading-[1.05] mt-2 drop-shadow-xl">{produto.nome}</h2>
+                            {notas && <p className="text-slate-300 text-xs sm:text-sm mt-3 tracking-wide">{notas}</p>}
+                            <div className="flex items-baseline flex-wrap gap-x-3 gap-y-1 mt-4">
+                                {antigo > preco && <span className="text-slate-400 line-through text-sm">{brl(antigo)}</span>}
+                                <span className="font-serif text-2xl sm:text-3xl text-white">{brl(preco)}</span>
+                                {cfg.pixDesconto > 0 && <span className="text-elora-gold text-xs font-semibold">{brl(precoPix(preco, cfg))} no PIX</span>}
+                            </div>
+                            <button type="button" onClick={() => onVer(produto)} tabIndex={ativo ? 0 : -1} className="mt-5 inline-flex items-center gap-2 bg-elora-gold text-white px-6 py-3.5 text-[11px] font-bold uppercase tracking-widest rounded-md shadow-2xl shadow-elora-gold/30 hover:bg-white hover:text-slate-900 transition-colors">
+                                Ver o perfume <Icon name="arrow-right" className="w-4 h-4" />
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+
+        // ===== COMO FUNCIONA (linha dourada que se desenha ao rolar) =====
+        function ComoFunciona() {
+            const [ref, visto] = useNaTela(0.25);
+            const etapas = [
+                { n: '01', titulo: 'Original e lacrado', texto: 'Frascos originais, lacrados de fábrica, das grandes casas árabes.', foto: './vitrine/fakhar-black.jpg' },
+                { n: '02', titulo: 'Embalagem Elora', texto: 'Seu perfume chega na embalagem Elora, pronto para presentear.', foto: './vitrine/embalagem-elora.jpg' },
+                { n: '03', titulo: 'Na sua porta', texto: 'Enviado pelos Correios com código de rastreio. Pague no PIX, no cartão ou no EloraCred.', icone: 'truck' }
+            ];
+            return (
+                <section ref={ref} className="dark vitrine-fundo relative overflow-hidden text-slate-100 py-16 sm:py-24" aria-labelledby="como-funciona-titulo">
+                    <div className="max-w-6xl mx-auto px-6">
+                        <p className={`text-center text-elora-gold text-[10px] sm:text-xs font-bold uppercase tracking-[0.35em] transition-all duration-700 ${visto ? 'opacity-100' : 'opacity-0'}`}>Da Elora até você</p>
+                        <h2 id="como-funciona-titulo" className={`text-center font-serif text-3xl sm:text-5xl mt-3 transition-all duration-700 ${visto ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4'}`}>Como <em className="text-elora-gold">funciona</em></h2>
+                        <div className="relative mt-12 sm:mt-16">
+                            {/* linha vertical (celular) */}
+                            <div className={`sm:hidden absolute left-[3.25rem] top-10 bottom-10 w-px bg-gradient-to-b from-elora-gold via-elora-gold/60 to-transparent origin-top transition-transform duration-[1800ms] ease-out ${visto ? 'scale-y-100' : 'scale-y-0'}`}></div>
+                            {/* linha ondulada (computador) */}
+                            <svg className="hidden sm:block absolute left-0 right-0 top-[5.5rem] w-full h-24 pointer-events-none" viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">
+                                <path d="M0,60 C120,10 220,10 330,50 S540,95 660,50 S880,5 1000,45" fill="none" stroke="#c9a24d" strokeWidth="1.5" strokeLinecap="round" pathLength="1" strokeDasharray="1" strokeDashoffset={visto ? 0 : 1} style={{ transition: 'stroke-dashoffset 2.2s ease-out' }} />
+                            </svg>
+                            <div className="relative grid grid-cols-1 sm:grid-cols-3 gap-10 sm:gap-8">
+                                {etapas.map((e, i) => (
+                                    <div key={e.n} className={`flex sm:flex-col items-center gap-5 sm:gap-0 sm:text-center transition-all duration-700 ${visto ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-8'}`} style={{ transitionDelay: `${300 + i * 450}ms` }}>
+                                        <div className="relative shrink-0 w-[6.5rem] h-[8.5rem] sm:w-40 sm:h-52 rounded-t-full rounded-b-lg overflow-hidden ring-1 ring-elora-gold/50 shadow-2xl shadow-black/60 bg-[#141a2b]">
+                                            {e.foto ? <img src={e.foto} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover" />
+                                                : <div className="w-full h-full flex items-center justify-center"><Icon name={e.icone} className="w-10 h-10 sm:w-14 sm:h-14 text-elora-gold" /></div>}
+                                            <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_50%_0%,rgba(255,200,130,.28),transparent_65%)]"></div>
+                                        </div>
+                                        <div className="sm:mt-6">
+                                            <p className="font-serif text-elora-gold text-3xl sm:text-4xl leading-none">{e.n}</p>
+                                            <h3 className="font-serif text-xl sm:text-2xl text-white mt-1">{e.titulo}</h3>
+                                            <p className="text-slate-400 text-sm mt-2 sm:max-w-[16rem] sm:mx-auto leading-relaxed">{e.texto}</p>
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    </div>
+                </section>
+            );
+        }
+
+        function HeroCarrossel({ banners, onQuiz, onClicarBanner, logado, onEloraCred, produtos = [], onVerProduto }) {
             const cfgCar = useContext(ConfigLoja);
-            const slides = [{ id: 'principal' }].concat(crediarioVisivel(cfgCar) ? [{ id: 'eloracred' }] : [], banners);
+            const vitrine = useMemo(() => VITRINE_FOTOS.map((item, k) => { const p = acharProduto(produtos, item.busca); return p && !estaEsgotado(p) ? { id: 'vitrine-' + k, item, produto: p } : null; }).filter(Boolean)
+                .filter((v, k, arr) => arr.findIndex(o => o.produto.id === v.produto.id) === k), [produtos]);
+            const slides = [{ id: 'principal' }].concat(vitrine.slice(0, 2), crediarioVisivel(cfgCar) ? [{ id: 'eloracred' }] : [], vitrine.slice(2), banners);
             const [atual, setAtual] = useState(0);
             const [pausado, setPausado] = useState(false);
             const toque = useRef(null);
@@ -3235,7 +3349,9 @@ const { useState, useEffect, useRef, useContext } = React;
             return (
                 <section className="relative h-[65vh] sm:h-[80vh] w-full overflow-hidden bg-slate-950" onTouchStart={inicioToque} onTouchEnd={fimToque} onTouchCancel={() => setPausado(false)} aria-roledescription="carrossel">
                     <div className="flex h-full transition-transform duration-700 ease-out" style={{ transform: `translateX(-${atual * 100}%)` }}>
-                        {slides.map((b, i) => b.id === 'eloracred' ? (
+                        {slides.map((b, i) => b.item ? (
+                            <SlideVitrine key={b.id} item={b.item} produto={b.produto} ativo={atual === i} onVer={onVerProduto} />
+                        ) : b.id === 'eloracred' ? (
                             <SlideEloraCred key="eloracred" ativo={atual === i} logado={logado} onClick={onEloraCred} />
                         ) : b.id === 'principal' ? (
                             <div key="principal" className="relative w-full h-full flex-shrink-0 flex items-center justify-center" aria-hidden={atual !== i}>
@@ -3268,7 +3384,7 @@ const { useState, useEffect, useRef, useContext } = React;
                             <button onClick={() => ir(atual - 1)} aria-label="Banner anterior" className="hidden sm:flex absolute left-4 top-1/2 -translate-y-1/2 z-30 w-11 h-11 items-center justify-center rounded-full bg-white/15 hover:bg-white/30 backdrop-blur text-white transition-colors"><Icon name="chevron-left" className="w-5 h-5" /></button>
                             <button onClick={() => ir(atual + 1)} aria-label="Próximo banner" className="hidden sm:flex absolute right-4 top-1/2 -translate-y-1/2 z-30 w-11 h-11 items-center justify-center rounded-full bg-white/15 hover:bg-white/30 backdrop-blur text-white transition-colors"><Icon name="chevron-right" className="w-5 h-5" /></button>
                             <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-30 flex gap-2">
-                                {slides.map((b, i) => <button key={i} onClick={() => ir(i)} aria-label={`Ir para o banner ${i + 1}`} className={`h-2 rounded-full transition-all ${atual === i ? 'w-7 bg-elora-gold' : 'w-2 bg-white/50 hover:bg-white/80'}`}></button>)}
+                                {slides.map((b, i) => <button key={i} onClick={() => ir(i)} aria-label={`Ir para o banner ${i + 1}`} className={`h-1.5 rounded-full transition-all ${atual === i ? 'w-6 bg-elora-gold' : 'w-1.5 bg-white/50 hover:bg-white/80'}`}></button>)}
                             </div>
                         </React.Fragment>
                     )}
@@ -4526,11 +4642,14 @@ const { useState, useEffect, useRef, useContext } = React;
 
                         {view === 'store' && (
                             <div className="animate-fade-in">
-                                <HeroCarrossel banners={banners} onQuiz={() => setQuizOpen(true)} onClicarBanner={clicarBanner} logado={!!user} onEloraCred={() => { if (user) { setView('account'); window.scrollTo(0, 0); } else { abrirContaDepoisDoLogin.current = true; setAuthNotice('Crie sua conta grátis para ver seu limite do EloraCred. Já tem conta? Toque em "Entrar" lá embaixo.'); setAuthModo('register'); setAuthModalOpen(true); } }} />
+                                <HeroCarrossel banners={banners} produtos={produtos} onVerProduto={setProdutoSelecionado} onQuiz={() => setQuizOpen(true)} onClicarBanner={clicarBanner} logado={!!user} onEloraCred={() => { if (user) { setView('account'); window.scrollTo(0, 0); } else { abrirContaDepoisDoLogin.current = true; setAuthNotice('Crie sua conta grátis para ver seu limite do EloraCred. Já tem conta? Toque em "Entrar" lá embaixo.'); setAuthModo('register'); setAuthModalOpen(true); } }} />
 
+                                <ComoFunciona />
+                                <div className="dark vitrine-fundo text-slate-100">
                                 <section id="catalogo" className="max-w-7xl mx-auto px-4 py-12 sm:py-20 scroll-mt-24">
                                     <div className="mb-12 flex flex-col items-center">
-                                        <h2 className="text-3xl sm:text-4xl font-serif mb-8 text-center">Catálogo Exclusivo</h2>
+                                        <p className="text-elora-gold text-[10px] sm:text-xs font-bold uppercase tracking-[0.35em] mb-3">Catálogo exclusivo</p>
+                                        <h2 className="text-3xl sm:text-5xl font-serif mb-8 text-center text-white">A <em className="text-elora-gold">Vitrine</em></h2>
                                         
                                         <div className="w-full max-w-3xl space-y-4">
                                             <div className="relative">
@@ -4539,7 +4658,7 @@ const { useState, useEffect, useRef, useContext } = React;
                                                     placeholder="Buscar por nome ou marca da fragrância..." 
                                                     value={termoBusca}
                                                     onChange={(e) => setTermoBusca(e.target.value)}
-                                                    className={`w-full p-4 pl-12 rounded-full border ${darkMode ? 'bg-slate-900 border-slate-800 text-white focus:border-elora-gold' : 'bg-white border-slate-200 focus:border-elora-gold'} outline-none shadow-sm transition-all`}
+                                                    className="w-full p-4 pl-12 rounded-full border bg-white/5 border-white/15 text-white placeholder:text-slate-400 focus:border-elora-gold outline-none shadow-sm transition-all"
                                                 />
                                                 <Icon name="search" className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 w-5 h-5" />
                                             </div>
@@ -4549,7 +4668,7 @@ const { useState, useEffect, useRef, useContext } = React;
                                                     <button 
                                                         key={cat}
                                                         onClick={() => setFiltroAtivo(cat)}
-                                                        className={`px-5 py-2 rounded-full text-[10px] font-bold uppercase tracking-widest border transition-colors ${filtroAtivo === cat ? 'bg-elora-gold border-elora-gold text-white' : darkMode ? 'border-slate-700 text-slate-300 hover:border-elora-gold' : 'border-slate-200 text-slate-600 hover:border-elora-gold'}`}
+                                                        className={`px-5 py-2 rounded-full text-[10px] font-bold uppercase tracking-widest border transition-colors ${filtroAtivo === cat ? 'bg-elora-gold border-elora-gold text-white' : 'border-white/20 text-slate-300 hover:border-elora-gold'}`}
                                                     >
                                                         {cat}
                                                     </button>
@@ -4578,7 +4697,7 @@ const { useState, useEffect, useRef, useContext } = React;
                                                     onClick={setProdutoSelecionado} 
                                                     onAddToCart={addToCart} 
                                                     onBuyNow={handleBuyNow}
-                                                    darkMode={darkMode} 
+                                                    darkMode={true} vitrine 
                                                     isFav={favorites.includes(produto.id)}
                                                     onToggleFav={() => toggleFav(produto.id)}
                                                 />
@@ -4586,6 +4705,7 @@ const { useState, useEffect, useRef, useContext } = React;
                                         </div>
                                     )}
                                 </section>
+                                </div>
                             </div>
                         )}
                     </main>
