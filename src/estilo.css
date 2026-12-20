@@ -41,12 +41,3 @@ body { font-family: 'Inter', sans-serif; transition: background-color 0.3s ease,
         .logo-parfums-line { display: flex; align-items: center; justify-content: center; gap: 8px; }
         .logo-parfums-line::before, .logo-parfums-line::after { content: ""; display: block; width: 25px; height: 1px; background-color: #D4AF37; }
         .hide-scrollbar::-webkit-scrollbar { display: none; }
-
-/* Fundo escuro da vitrine (azul-noite com brilho dourado e veios leves) */
-.vitrine-fundo {
-  background:
-    radial-gradient(ellipse 80% 50% at 15% 0%, rgba(201, 162, 77, .13), transparent 60%),
-    radial-gradient(ellipse 70% 60% at 90% 100%, rgba(40, 70, 110, .35), transparent 65%),
-    repeating-linear-gradient(115deg, rgba(255, 255, 255, .015) 0 2px, transparent 2px 46px),
-    linear-gradient(180deg, #0a0f1c 0%, #0c1424 55%, #0a0f1c 100%);
-}
